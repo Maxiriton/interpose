@@ -4,7 +4,7 @@ import bpy
 from bpy.props import IntProperty
 from bpy.types import Operator
 
-from . import generated_keys, generation
+from . import generated_keys, generation, path_track
 from .backends import process, registry
 from .preferences import active_backend
 from .properties import get_character
@@ -252,6 +252,8 @@ class INTERPOSE_OT_ClearGeneratedKeys(Operator):
             removed_generated, removed_added, kept, reset = generated_keys.clear(rig)
             rig.update_tag()
             context.view_layer.update()
+        # The generated root's path drawn with the character's path goes with the keys
+        path_track.clear_generated(rig)
         if not (removed_generated or removed_added):
             self.report({'INFO'}, f"No key made by the add-on on '{rig.name}'")
             return {'CANCELLED'}

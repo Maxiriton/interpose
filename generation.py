@@ -12,10 +12,11 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from . import generated_keys, segment_track
+from . import generated_keys, path_track, segment_track
 from .backends import process, protocol, registry
+from .core import path as core_path
 from .core import profile as core_profile
-from .core.motion import GenerationRequest, Motion
+from .core.motion import GenerationRequest, Motion, RootPath
 from .core.pose_io import read_pose, write_motion_fcurves
 from .core.retarget.fk_snap import (ik_offsets, ik_read_bones, key_ik_controls, set_limbs_fk, set_rest_controls,
                                     snap_fk_keys, snap_ik_keys)
@@ -388,8 +389,8 @@ def place_model(model, rig, view_layer, rig_profile=None):
         pose_bone.rotation_mode = 'QUATERNION'
         pose_bone.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
         pose_bone.location = (0.0, 0.0, 0.0)
-    rotation = (rig.matrix_world.to_3x3().normalized() @ body_rotation(rig, rig_profile)).to_quaternion()
-    model.matrix_world = Matrix.LocRotScale(rig.matrix_world.to_translation(), rotation, None)
+    # The character's ground frame, where its path is (path_track)
+    model.matrix_world = path_track.ground_matrix(rig, rig_profile)
     view_layer.update()
 
 
@@ -404,8 +405,41 @@ def _set_switches(rig, limbs, ik):
     rig.update_tag()
 
 
+def ground_map(rig, model, pairs, scale):
+    """The core.path.GroundMap from the character's ground frame to the model armature's space (the model placed
+    by place_model, so its space is the ground frame), or None without a pair moving the model's root"""
+    root = armature_skeleton(model).root
+    pair = next((p for p in pairs if p.target == root and p.source in rig.data.bones), None)
+    if pair is None or root not in model.data.bones:
+        return None
+    rig_rest = path_track.on_ground(model.matrix_world, rig.matrix_world @ rig.data.bones[pair.source].head_local)
+    model_rest = model.data.bones[root].head_local
+    return core_path.GroundMap(scale, tuple(rig_rest), (model_rest.x, model_rest.y))
+
+
+def request_root_path(mapping, waypoints, poses, start, end, key_frames, dense=True, lead=None):
+    """The request's RootPath (model armature space) from the character's waypoints (core.path.Waypoint, ground
+    frame), or None without a waypoint in the range. The path starts where the model's root is on the start frame
+    (poses: {frame: Pose} read on the model), through the key poses' roots. lead: (first frame, key frames) of the
+    track before the request (a segment regenerated alone, or generated after another one): the path then starts
+    there, through those key poses too, so each part of the track follows the same path; only its frames from start
+    are sent."""
+    model_points = [core_path.Waypoint(p.frame, *mapping.to_model((p.x, p.y)).tolist()) for p in waypoints]
+    anchor = lead[0] if lead is not None else start
+    frames = set(key_frames) | set(lead[1] if lead is not None else ())
+    keys = {f: poses[f].root_position[:2] for f in frames if poses[f].root_position is not None}
+    points = core_path.request_points(model_points, anchor, poses[anchor].root_position[:2], end, keys, dense)
+    if points is None:
+        return None
+    kept = points[0] >= start
+    if not kept.any():
+        return None
+    return RootPath(points[0][kept].tolist(), [tuple(p) for p in points[1][kept].tolist()], dense)
+
+
 def build_request(context, rig, model, backend, rig_profile, start, end, key_frames, prompt="", seed=None,
-                  keyed=None, segments=None, context_before=None, context_after=None, read_in_ik=None):
+                  keyed=None, segments=None, context_before=None, context_after=None, read_in_ik=None,
+                  waypoints=None, dense=True, path_lead=None):
     """Snap the model to the rig on each key frame, and on the start frame (the request's origin), and read
     its poses. keyed: {frame: ids of the roles keyed there}, for a backend taking partial poses (None: every
     key pose is whole). segments: prompt segments (core) covering start to end, for a backend generating them in
@@ -413,7 +447,10 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
     the range to send as it plays on the rig, for a backend continuing it (None: none). read_in_ik: {key frame:
     limbs posed in IK there, switched to FK while generating}: read in IK there, the pose the user made (their FK
     controls are snapped to it, but an FK control that is an IK control too keeps the user's IK value: CloudRig's
-    FK toe with a foot roll). Returns (GenerationRequest, translation scale rig -> model, retargeting errors)."""
+    FK toe with a foot roll). waypoints: the character's path (core.path.Waypoint, ground frame), for a backend
+    following one (dense: the path on every frame, else the waypoints alone). path_lead: (first frame, key frames)
+    of the track before the range, read too for the path (request_root_path). Returns (GenerationRequest,
+    translation scale rig -> model, retargeting errors, core.path.GroundMap or None)."""
     scene, view_layer = context.scene, context.view_layer
     skeleton = armature_skeleton(model)
     pairs = core_profile.compose(rig_profile, backend.joint_map, core_profile.TO_MODEL)
@@ -430,10 +467,14 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
     for side, frames in (("before", context_before), ("after", context_after)):
         if frames is not None:
             around[side] = list(range(frames[0], frames[1] + 1))
+    caps = backend.capabilities
+    follow = bool(waypoints) and caps.root_path
+    lead_frames = {path_lead[0], *path_lead[1]} if follow and path_lead is not None else set()
     original_frame = scene.frame_current
     switched = []
     try:
-        for frame in sorted(set(key_frames) | {start} | {f for frames in around.values() for f in frames}):
+        for frame in sorted(set(key_frames) | {start} | lead_frames
+                            | {f for frames in around.values() for f in frames}):
             switched = list((read_in_ik or {}).get(frame, ())) if frame in key_frames else []
             if switched:
                 _set_switches(rig, switched, ik=True)
@@ -448,7 +489,6 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
             _set_switches(rig, switched, ik=False)
         scene.frame_set(original_frame)
 
-    caps = backend.capabilities
     fps = scene.render.fps / scene.render.fps_base
     motions = {side: Motion(fps, frames[0], [poses[f] for f in frames]) for side, frames in around.items()}
     if keyed is not None and caps.partial_poses:
@@ -457,12 +497,18 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
             if not written <= keyed[frame]:
                 poses[frame].constrained_joints = sorted(backend.joint_map[role] for role in keyed[frame]
                                                          if role in backend.joint_map)
+    mapping = ground_map(rig, model, pairs, scale[0])
+    root_path = None
+    if follow and mapping is not None:
+        root_path = request_root_path(mapping, waypoints, poses, start, end, key_frames, dense,
+                                      path_lead if lead_frames else None)
     request = GenerationRequest(start, end, fps, {frame: poses[frame] for frame in key_frames},
                                 prompt=prompt if caps.prompt else "", seed=seed if caps.seed else None,
                                 origin=poses[start], segments=list(segments or []),
-                                context_before=motions.get("before"), context_after=motions.get("after"))
+                                context_before=motions.get("before"), context_after=motions.get("after"),
+                                root_path=root_path)
     backend.check_request(request)
-    return request, scale[0], retargeter.errors
+    return request, scale[0], retargeter.errors, mapping
 
 
 # Off: the writers read the rig through Blender's evaluation, a scene update after each level of controls (the
@@ -779,6 +825,7 @@ class GenerationTask:
         self.stage = ""
         self.start_frame = self.end_frame = 0
         self.key_frames = []
+        self.track_key_frames = []  # the key poses of the whole track (a segment regenerated alone: beyond it too)
         self.rig_profile = None
         self.translation_scale = 1.0
         self.errors = set()
@@ -797,6 +844,7 @@ class GenerationTask:
         self.read_in_ik = {}  # {key frame: limbs read in IK there} (build_request)
         self.keys_before = None  # generated_keys.snapshot() before the add-on makes user keys (FK snap...)
         self.request = None  # the GenerationRequest sent
+        self.ground_map = None  # core.path.GroundMap of the last request (the paths shown in the viewport)
         self.frame_messages = 0  # "frames" messages the backend sent for the last request
         self.partial = False
         self.cancel_requested = False
@@ -863,6 +911,7 @@ class GenerationTask:
             self.modified = True
             self.notes.append(f"{retyped} edited Generated keys became Keyframes")
         self.start_frame, self.end_frame, self.key_frames = generation_range(rig, self.rig_profile)
+        self.track_key_frames = list(self.key_frames)
         scene = context.scene
         fps = scene.render.fps / scene.render.fps_base
         state = rig.interpose
@@ -965,16 +1014,37 @@ class GenerationTask:
         start = time.perf_counter()
         key_frames = [f for f in self.key_frames if chunk.request_start <= f <= chunk.write_end]
         keyed = keyed_roles(rig, self.rig_profile, key_frames) if self.partial else None
-        request, self.translation_scale, errors = build_request(
+        state = rig.interpose
+        waypoints = path_track.read_waypoints(state)
+        request, self.translation_scale, errors, self.ground_map = build_request(
             context, rig, model, self.backend, self.rig_profile, chunk.request_start, chunk.write_end, key_frames,
             chunk.prompt, chunk.seed, keyed, chunk.segments, chunk.context_before, chunk.context_after,
-            self.read_in_ik)
+            self.read_in_ik, waypoints, state.path_mode == 'PATH', self._path_lead(chunk))
         self.request = request
+        in_range = [p for p in waypoints if chunk.request_start < p.frame <= chunk.write_end]
+        if in_range and not self.backend.capabilities.root_path:
+            self.notes.append(f"{self.backend.label} doesn't follow a path: the character's waypoints were ignored")
+        if self.ground_map is not None:
+            # The roots shown with the path: on the range's first frame and the key poses
+            roots = {frame: tuple(self.ground_map.to_ground(pose.root_position).tolist())
+                     for frame, pose in request.key_poses.items() if pose.root_position is not None}
+            roots[request.start_frame] = tuple(self.ground_map.to_ground(request.origin.root_position).tolist())
+            first = self.track_range[0] if self.track_range else self.start_frame
+            path_track.record_roots(rig, first, roots, request.key_poses,
+                                    merge=self.track_range is not None or self.chunk_index > 0)
         self.timings["key poses"] = self.timings.get("key poses", 0.0) + time.perf_counter() - start
         self.errors |= errors
         self.stage = GENERATING
         self.job = self.worker.submit("generate", request=request.to_dict())
         self._check_job()
+
+    def _path_lead(self, chunk):
+        """(first frame, key frames) of the track before a chunk starting after its first frame, for its path
+        (build_request), or None"""
+        first = self.track_range[0] if self.track_range else self.start_frame
+        if chunk.request_start <= first:
+            return None
+        return first, [f for f in self.track_key_frames if first <= f < chunk.request_start]
 
     def _check_job(self):
         if self.job.state == process.FAILED:
@@ -1016,6 +1086,14 @@ class GenerationTask:
             self.frame_messages = len(self.job.frames)
             self.worker.forget(self.job)
             chunk = self.chunks[self.chunk_index]
+            if self.ground_map is not None:
+                # The generated root's path, shown with the character's path
+                frames = [f for f in range(chunk.write_start, chunk.write_end + 1)
+                          if motion.start_frame <= f <= motion.end_frame
+                          and motion.pose_at(f).root_position is not None]
+                if frames:
+                    xy = self.ground_map.to_ground([motion.pose_at(f).root_position for f in frames])
+                    path_track.record_generated(rig, {f: tuple(p) for f, p in zip(frames, xy.tolist())})
             self.writer = MotionWriter(context, rig, model, self.backend, self.rig_profile, motion,
                                        chunk.write_start, chunk.write_end, self.translation_scale)
             self.ik_writer = None

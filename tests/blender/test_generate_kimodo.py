@@ -20,6 +20,9 @@ segments: on rig_keyposes_ik.blend, three prompt segments of 5 s (15 s in all, p
          the first one: one request, key poses untouched, no jump where the segments meet, same seeds same motion.
 segment: on rig_keyposes_ik.blend, the same track generated, then its second segment regenerated alone with another
          prompt and seed: the rest of the track unchanged, no jump where the segment meets its neighbours.
+path:    a path on the ground past the key poses (frames 200-320): 2 m forward, then 2 m to the left, the same prompt
+         without the path for comparison; the hips follow it, as a dense path and as waypoints alone (run_path, also
+         used by test_generate_ardy.py).
 """
 import json
 import math
@@ -578,6 +581,82 @@ def run_segment(checks, kimodo_python):
                      f"segment 2 regenerated: limbs step onto frame {boundary} like the frames around it (deg)")
 
 
+def path_distances(rig, frames, expected):
+    """(mean, worst) distance in cm between the rig's root on its ground and the expected {frame: (x, y)}"""
+    from interpose import path_track
+    scene = bpy.context.scene
+    bone = path_track.root_bone(rig)
+    distances = []
+    for frame in frames:
+        scene.frame_set(frame)
+        x, y = path_track.on_ground(path_track.ground_matrix(rig), rig.matrix_world @ rig.pose.bones[bone].head)
+        distances.append(math.dist((x, y), expected[frame]) * 100)
+    return sum(distances) / len(distances), max(distances)
+
+
+def run_path(checks, rig, label, follows=None):
+    """A path past the key poses, frames 200-320 (4 s): from where the character stands, 2 m forward by frame 260,
+    then 2 m to its left by frame 320 (Rigify faces -Y, its left is +X). The hips follow the dense path and reach
+    the waypoints, the same prompt without the path doesn't; waypoints alone reach them too. The models' post-processing
+    keeps the root within 4 cm of its targets (in the model's size: 4.4 cm on this rig). follows(frames, label): checks
+    the rig follows the model (default: check_follows_model)."""
+    from interpose import path_track
+    from interpose.core import path as core_path
+    from interpose.core.path import Waypoint
+    scene = bpy.context.scene
+    state = rig.interpose
+    saved = (state.range_mode, state.range_start, state.range_duration, state.prompt)
+    state.segments.clear()
+    state.range_mode = 'CUSTOM'
+    state.range_start, state.range_duration = 200, 121
+    state.prompt = "A person walks"
+    path_track.write_waypoints(state, [])
+    scene.frame_set(200)
+    bone = path_track.root_bone(rig)
+    x0, y0 = path_track.on_ground(path_track.ground_matrix(rig), rig.matrix_world @ rig.pose.bones[bone].head)
+    waypoints = [Waypoint(260, x0, y0 - 2.0), Waypoint(320, x0 + 2.0, y0 - 2.0)]
+    goals = {w.frame: (w.x, w.y) for w in waypoints}
+
+    generate(checks, f"{label} path: without the path, for comparison")
+    _mean, free = path_distances(rig, [260, 320], goals)
+    print(f"FINDING {label} path: without it, the hips end {free:.0f} cm from the waypoints at worst")
+
+    path_track.write_waypoints(state, waypoints)
+    state.path_mode = 'PATH'
+    task = generate(checks, f"{label} path: dense")
+    checks.check(task.request.root_path is not None and task.request.root_path.dense
+                 and len(task.request.root_path.frames) == 121, "the dense path sent on every frame 200-320")
+    frames, positions = core_path.dense_path(core_path.path_anchors(waypoints, 200, (x0, y0), 320))
+    expected = {int(f): tuple(p) for f, p in zip(frames, positions)}
+    mean, worst = path_distances(rig, range(200, 321), expected)
+    at_waypoints = path_distances(rig, [260, 320], goals)[1]
+    print(f"FINDING {label} path, dense: hips {mean:.1f} cm from the path on average, {worst:.1f} at worst, "
+          f"{at_waypoints:.1f} cm from the waypoints")
+    checks.below(mean, 8.0, f"{label} path, dense: hips on the path, mean (cm)")
+    checks.below(worst, 20.0, f"{label} path, dense: hips on the path, worst (cm)")
+    checks.below(at_waypoints, 10.0, f"{label} path, dense: hips on the waypoints (cm)")
+    checks.check(free > 3 * at_waypoints, f"{label} path: the path changes the motion ({free:.0f} cm without it)")
+    if follows is None:
+        check_follows_model(checks, rig, range(200, 321), f"{label} path, dense")
+    else:
+        follows(range(200, 321), f"{label} path, dense")
+    generated = path_track.generated_path(state)
+    checks.check(set(range(200, 321)) <= set(generated), f"{label} path: the generated path recorded")
+
+    state.path_mode = 'WAYPOINTS'
+    task = generate(checks, f"{label} path: waypoints alone")
+    checks.check(task.request.root_path is not None and not task.request.root_path.dense
+                 and task.request.root_path.frames == [260.0, 320.0], "the waypoints sent alone")
+    at_waypoints = path_distances(rig, [260, 320], goals)[1]
+    print(f"FINDING {label} path, waypoints alone: hips {at_waypoints:.1f} cm from the waypoints")
+    checks.below(at_waypoints, 15.0, f"{label} path, waypoints alone: hips on the waypoints (cm)")
+    # The character as it was (the next tests generate on its key poses' range), without segments nor path
+    state.path_mode = 'PATH'
+    path_track.write_waypoints(state, [])
+    state.segments.clear()
+    state.range_mode, state.range_start, state.range_duration, state.prompt = saved
+
+
 def main():
     args = bootstrap.script_args()
     mode, kimodo_python, out_dir = args[0], args[1], args[2]
@@ -600,6 +679,8 @@ def main():
             run_segments(checks, kimodo_python)
         elif mode == "segment":
             run_segment(checks, kimodo_python)
+        elif mode == "path":
+            run_path(checks, setup(kimodo_python), "Kimodo")
     finally:
         from interpose.backends import registry
         registry.stop_all()

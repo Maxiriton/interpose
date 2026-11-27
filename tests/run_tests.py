@@ -10,7 +10,7 @@ The chain tests need the spike outputs (not committed): they are skipped when mi
 repository, or the INTERPOSE_SPIKES environment variable.
 The Kimodo tests run only with --kimodo-python (or the INTERPOSE_KIMODO_PYTHON environment variable): the
 conversions against Kimodo itself, then generations on the GPU (a few minutes).
---gui also runs the tests needing Blender's interface (the prompt segments with the mouse): a Blender window
+--gui also runs the tests needing Blender's interface (the prompt segments and the Edit Path tool with the mouse): a Blender window
 opens for about a minute, with its own empty user folder (BLENDER_USER_RESOURCES), so your preferences can't be
 touched, and simulated events (the real mouse and keyboard are ignored meanwhile).
 --rigs: a JSON mapping the file keys of tests/fixtures/real_rigs.json to the rigs' files on this machine (not
@@ -126,7 +126,7 @@ def run_kimodo_tests(args, env, scratch, rig_file, ik_rig_file):
         run_blender(args.blender, "dump_pose.py", ["rig", dump, "1", "120"], blend=spike_result)
         base_args.append(dump)
     results["kimodo_base"] = run_blender(args.blender, "test_generate_kimodo.py", base_args, blend=rig_file, env=env)
-    for mode in ("heading", "fps24", "range", "ik", "partial", "segments", "segment"):
+    for mode in ("heading", "fps24", "range", "ik", "partial", "segments", "segment", "path"):
         results[f"kimodo_{mode}"] = run_blender(args.blender, "test_generate_kimodo.py",
                                                 [mode, args.kimodo_python, out_dir],
                                                 blend=ik_rig_file if mode in ("ik", "segments", "segment") else rig_file,
@@ -213,6 +213,7 @@ def main():
         test_rig = os.path.join(rig_dir, "rig_keyposes.blend")
         if os.path.exists(test_rig):
             results["generate"] = run_blender(args.blender, "test_generate.py", blend=test_rig, env=env)
+            results["path"] = run_blender(args.blender, "test_path.py", blend=test_rig, env=env)
             # Its hips control turned on the key poses: between torso (written) and ORG-spine (read)
             results["rig_rigify"] = run_blender(args.blender, "test_rigs.py",
                                                 ["rig", "Rigify", "--pose", "hips"],
@@ -220,6 +221,7 @@ def main():
             if args.gui:
                 results["segment_mouse"] = run_blender_gui(args.blender, "test_segment_mouse.py", test_rig, env,
                                                            scratch)
+                results["path_mouse"] = run_blender_gui(args.blender, "test_path_mouse.py", test_rig, env, scratch)
             # The same key poses made with the IK controls only
             run_blender(args.blender, os.path.join(REPO, "spikes", "phase1", "make_rig_ik.py"),
                         [rig_dir, "1", "61", "120"], blend=test_rig)

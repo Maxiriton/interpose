@@ -12,6 +12,7 @@ environment instead.
 - segments: three prompt segments of 5 s (15 s in all, any length for ARDY): one request, no jump where they meet.
 - segment: the track's second segment regenerated alone with another prompt and seed: the rest unchanged, no jump
   where it meets its neighbours.
+- path: a path on the ground (test_generate_kimodo.run_path): the hips follow it, as a dense path and as waypoints.
 - core: the Core checkpoint and the 4-bit text encoder chosen in the preferences: its 27-joint armature replaces
   SOMA's, key poses untouched, the rig follows the model.
 """
@@ -203,6 +204,8 @@ def main():
         run_base(checks, rig)
         run_segments(checks, rig)
         run_segment(checks, rig)
+        common.run_path(checks, rig, "ARDY", lambda frames, label: in_fk(
+            rig, lambda: check_follows_model(checks, rig, frames, f"{label}, in FK")))
         run_core(checks, rig, environment)
     finally:
         from interpose.backends import registry

@@ -2,7 +2,7 @@
 """Where the add-on stores its data (see DESIGN.md, "Where data is stored").
 
 - Armature data: the rig profile (armature.interpose_profile), shared by the objects using that armature.
-- Object: the per-character state (object.interpose): prompt, seed, range, prompt segments, model armature.
+- Object: the per-character state (object.interpose): prompt, seed, range, prompt segments, path, model armature.
 - Scene: only which character the panels and editors work on (scene.interpose_target): the active armature, followed
   by follow_active_armature.
 
@@ -15,7 +15,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        IntProperty, PointerProperty, StringProperty)
 from bpy.types import PropertyGroup
 
-from . import segment_track
+from . import path_track, segment_track
 from .core import profile as core_profile
 from .core.retarget.pairs import IDENTITY_QUATERNION
 from .core.roles import ROLES_BY_ID
@@ -81,6 +81,25 @@ class INTERPOSE_PromptSegment(PropertyGroup):
     generated: StringProperty(name="Generated", options={'HIDDEN'}, override=OVERRIDABLE)
 
 
+# Stored as integers in the files: never change the numbers
+path_mode_items = [
+    ('PATH', "Path", "Follow the path on every frame: through each waypoint on its frame, along a smooth curve, at a "
+                     "steady pace between two of them", 0),
+    ('WAYPOINTS', "Waypoints", "Go through each waypoint on its frame, the motion free in between", 1),
+]
+
+
+class INTERPOSE_PathPoint(PropertyGroup):
+    """One waypoint of a character's path: where its root is on the ground on a frame, in the character's ground
+    frame (path_track.ground_matrix: the character's position and turn, Z up, meters)"""
+    frame: IntProperty(name="Frame", description="Frame on which the character is on this waypoint",
+                       update=path_track.update_point, override=OVERRIDABLE)
+    location: FloatVectorProperty(name="Location", size=2, subtype='TRANSLATION', unit='LENGTH',
+                                  description="Where the character's root is on the ground, relative to the "
+                                              "character (its object's position and turn)",
+                                  update=path_track.update_point, override=OVERRIDABLE)
+
+
 class INTERPOSE_CharacterState(PropertyGroup):
     """Generation state of one character (its armature object)"""
     # Generation with one prompt (no prompt segments)
@@ -99,6 +118,15 @@ class INTERPOSE_CharacterState(PropertyGroup):
                                  override=OVERRIDABLE_COLLECTION)
     segments_active_index: IntProperty(name="Active Segment", default=0, min=0,
                                        update=segment_track.update_redraw, override=OVERRIDABLE)
+    # The path on the ground (path_track): waypoints sorted by frame, one per frame at most
+    path_points: CollectionProperty(type=INTERPOSE_PathPoint, name="Path", override=OVERRIDABLE_COLLECTION)
+    path_points_active_index: IntProperty(name="Active Waypoint", default=0, min=0, update=path_track.update_redraw,
+                                          override=OVERRIDABLE)
+    path_mode: EnumProperty(items=path_mode_items, name="Follow", default='PATH', update=path_track.update_redraw,
+                            description="How the motion follows the path", override=OVERRIDABLE)
+    show_path: BoolProperty(name="Show Path", default=True, update=path_track.update_redraw,
+                            description="Draw the character's path in the 3D viewport, with its key poses and the "
+                                        "path of the generated motion", override=OVERRIDABLE)
     model_armature: PointerProperty(type=bpy.types.Object, name="Model Armature", poll=is_armature,
                                     description="The motion model's skeleton, built by the add-on for this character",
                                     override=OVERRIDABLE)
@@ -254,6 +282,7 @@ class INTERPOSE_RigProfile(PropertyGroup):
 
 classes = (
     INTERPOSE_PromptSegment,
+    INTERPOSE_PathPoint,
     INTERPOSE_CharacterState,
     INTERPOSE_Correction,
     INTERPOSE_RoleBinding,

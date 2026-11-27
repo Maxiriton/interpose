@@ -19,14 +19,16 @@ class INTERPOSE_KimodoSettings(PropertyGroup):
 class KimodoBackend(Backend):
     id = "kimodo"
     label = "Kimodo"
-    description = f"NVIDIA Kimodo: text prompt and key poses, up to {joints.MAX_DURATION:g} s at a time"
+    description = f"NVIDIA Kimodo: text prompt, key poses and a path, up to {joints.MAX_DURATION:g} s at a time"
     capabilities = Capabilities(prompt=True, seed=True, max_duration=joints.MAX_DURATION,
                                 native_fps=joints.MODEL_FPS, min_key_poses=0, partial_poses=True,
                                 prompt_segments=True,
                                 transition_duration=joints.TRANSITION_FRAMES / joints.MODEL_FPS,
                                 # The motion around a regenerated segment: as many model frames as a transition
                                 motion_context=True,
-                                context_duration=(joints.TRANSITION_FRAMES - 1) / joints.MODEL_FPS)
+                                context_duration=(joints.TRANSITION_FRAMES - 1) / joints.MODEL_FPS,
+                                # Its root2d constraint: a dense path or waypoints
+                                root_path=True)
     joint_map = dict(joints.JOINT_MAP)
 
     def settings_class(self):
