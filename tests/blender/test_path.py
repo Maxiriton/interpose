@@ -15,7 +15,7 @@ import os
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bootstrap  # noqa: E402
@@ -220,6 +220,33 @@ def main():
     task = generation.GenerationTask()
     task.run(bpy.context, rig)
     checks.check(task.request.root_path is None, "no waypoint, no path sent")
+
+    # 10. Path from Root Keys: the rig's root control keyed where the character should be
+    checks.check(path_track.root_control(rig) == "root", f"Rigify's root control ({path_track.root_control(rig)})")
+    try:
+        refused = bpy.ops.interpose.path_from_root()
+    except RuntimeError:
+        refused = {'CANCELLED'}
+    checks.check(refused == {'CANCELLED'}, "refused while the root control has no key")
+    root = rig.pose.bones["root"]
+    for frame, offset in ((1, (0.0, 0.0)), (30, (1.0, 0.0)), (90, (1.0, -2.0)), (120, (1.0, -2.0))):
+        scene.frame_set(frame)
+        root.matrix = Matrix.Translation((offset[0], offset[1], 0.0)) @ root.bone.matrix_local
+        bpy.context.view_layer.update()
+        root.keyframe_insert("location", frame=frame)
+    checks.check(generation.find_key_frames(rig, rig_profile) == KEY_FRAMES, "the root's keys make no key pose")
+    checks.check(bpy.ops.interpose.path_from_root() == {'FINISHED'}, "Path from Root Keys")
+    ground = path_track.ground_matrix(rig)
+    hips = path_track.on_ground(ground, rig.matrix_world @ rig.data.bones[path_track.root_bone(rig)].head_local)
+    made = path_track.read_waypoints(state)
+    wanted = {30: (hips[0] + 1.0, hips[1]), 90: (hips[0] + 1.0, hips[1] - 2.0)}
+    checks.check([p.frame for p in made] == [30, 90], f"a waypoint on each root key but the key poses' "
+                                                      f"({[p.frame for p in made]})")
+    checks.below(max(math.dist((p.x, p.y), wanted[p.frame]) for p in made) * 100, 0.01,
+                 "where the root puts the hips (cm)")
+    checks.check(bpy.ops.interpose.generate_inbetweens('EXEC_DEFAULT') == {'FINISHED'}, "generated along it")
+    followed = root_on_ground(rig, [30, 90])
+    checks.below(worst_distance(followed, wanted), 0.5, "the hips on the root's waypoints (cm)")
     checks.finish()
 
 

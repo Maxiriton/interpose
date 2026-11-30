@@ -366,6 +366,7 @@ class INTERPOSE_PT_PathPanel(Panel):
         col.operator("interpose.path_remove", text="", icon='REMOVE')
         col.separator()
         col.operator("interpose.path_clear", text="", icon='X')
+        layout.operator("interpose.path_from_root", icon='OUTLINER_DATA_ARMATURE')
         layout.operator("interpose.path_refresh", icon='FILE_REFRESH')
 
 

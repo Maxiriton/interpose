@@ -207,6 +207,70 @@ def measure_roots(context, rig, start, key_frames, rig_profile=None):
     return positions
 
 
+def root_control(rig, rig_profile=None):
+    """The rig's root control: the top of the hierarchy above the hips' control (Rigify's root, Auto-Rig Pro's
+    c_traj...), the bone the animator moves to place the whole character. None when the hips' control has no parent
+    (a skeleton: its hips are moved directly) or the profile has no hips."""
+    binding = (rig_profile or _ProfileView(rig.data.interpose_profile)).binding("hips")
+    name = (binding.write_bone or binding.read_bone) if binding is not None else ""
+    if not name or name not in rig.data.bones:
+        return None
+    start, seen = name, set()
+    while name is not None and name not in seen:
+        seen.add(name)
+        top, name = name, _parent_of(rig, name)
+    return top if top != start else None
+
+
+def _parent_of(rig, name):
+    """The bone a bone follows: its parent, else the main target in the rig of its parenting constraint (Rigify's
+    parent switches are Armature constraints: its torso follows the root through MCH-torso.parent), or None"""
+    bone = rig.data.bones[name]
+    if bone.parent is not None:
+        return bone.parent.name
+    for constraint in rig.pose.bones[name].constraints:
+        if not constraint.enabled or constraint.influence <= 0.0:
+            continue
+        if constraint.type == 'ARMATURE':
+            targets = [t for t in constraint.targets if t.target == rig and t.subtarget in rig.data.bones]
+            if targets:
+                return max(targets, key=lambda t: t.weight).subtarget
+        elif constraint.type == 'CHILD_OF' and constraint.target == rig and constraint.subtarget in rig.data.bones:
+            return constraint.subtarget
+    return None
+
+
+def root_key_waypoints(context, rig, rig_profile, skip=()):
+    """Waypoints (core.path.Waypoint) on the frames where the rig's root control has a user key, but those in
+    `skip` (the key poses, already on the path): where the root control puts the hips there, the body at rest
+    relative to it (the animator's placement, whatever the pose or a generated motion does). Raises ValueError
+    without a root control, or without keys on it."""
+    from .generation import user_key_frames
+    control = root_control(rig, rig_profile)
+    hips = root_bone(rig, rig_profile)
+    if control is None or hips is None:
+        raise ValueError(f"'{rig.name}' has no root control above its hips (a skeleton's hips are moved directly: "
+                         "they are on the path at its key poses).")
+    frames = [f for f in user_key_frames(rig, [control]) if f not in set(skip)]
+    if not frames:
+        raise ValueError(f"The root control '{control}' of '{rig.name}' has no key outside the key poses: key it "
+                         "where the character should be.")
+    scene = context.scene
+    ground = ground_matrix(rig, rig_profile)
+    # The hips' rest head in the root control's rest space: carried by the control as it moves
+    rest = rig.data.bones[control].matrix_local.inverted() @ rig.data.bones[hips].head_local
+    original = scene.frame_current
+    points = []
+    try:
+        for frame in frames:
+            scene.frame_set(frame)
+            placed = rig.matrix_world @ (rig.pose.bones[control].matrix @ rest)
+            points.append(Waypoint(frame, *on_ground(ground, placed)))
+    finally:
+        scene.frame_set(original)
+    return points
+
+
 def refresh_roots(context, rig):
     """Measure and record the root on the range's first frame and the key poses (Refresh, and the Edit Path tool)"""
     from .generation import generation_range

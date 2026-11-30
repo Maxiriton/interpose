@@ -1,8 +1,8 @@
 # type: ignore
 """The character's path edited: waypoints added, removed, cleared from the panel, and the Edit Path tool in the 3D
 viewport (click the ground to put a waypoint on the current frame, drag one to move it, Shift-drag to draw a stroke,
-X or Delete to remove one). Everything on the panel's character; its waypoints live on object.interpose
-(path_track)."""
+X or Delete to remove one), and the path made from the rig's root control's keys. Everything on the panel's
+character; its waypoints live on object.interpose (path_track)."""
 import bpy
 from bpy.props import IntProperty
 from bpy.types import Operator
@@ -117,6 +117,43 @@ class INTERPOSE_OT_PathClear(Operator):
     def execute(self, context):
         _rig, state = _editable_character(context)
         path_track.write_waypoints(state, [])
+        return {'FINISHED'}
+
+
+class INTERPOSE_OT_PathFromRoot(Operator):
+    """Make the path from the rig's root control (Rigify's root, Auto-Rig Pro's c_traj...): a waypoint on each frame
+    where it is keyed (but the key poses, already on the path), where it puts the character's hips. Replaces the
+    waypoints between the first and the last of those frames"""
+    bl_idname = "interpose.path_from_root"
+    bl_label = "Path from Root Keys"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        from . import generation
+        return _editable_character(context)[0] is not None and generation.current_task is None
+
+    def execute(self, context):
+        from . import generation
+        from .segment_operators import character_profile
+        rig, state = _editable_character(context)
+        rig_profile = character_profile(rig)
+        if rig_profile is None:
+            self.report({'ERROR'}, f"'{rig.name}' isn't set up: see the Rig Setup panel")
+            return {'CANCELLED'}
+        try:
+            key_frames = generation.find_key_frames(rig, rig_profile)
+            points = path_track.root_key_waypoints(context, rig, rig_profile, skip=key_frames)
+        except (KeyError, ValueError) as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        first, last = points[0].frame, points[-1].frame
+        path_track.write_waypoints(state, core_path.replace_waypoints(path_track.read_waypoints(state), points,
+                                                                      first, last), active_frame=last)
+        state.show_path = True
+        if generation.current_task is None:
+            path_track.refresh_roots(context, rig)
+        self.report({'INFO'}, f"{len(points)} waypoints from the root control's keys, frames {first}-{last}")
         return {'FINISHED'}
 
 
@@ -343,6 +380,7 @@ classes = (
     INTERPOSE_OT_PathAdd,
     INTERPOSE_OT_PathRemove,
     INTERPOSE_OT_PathClear,
+    INTERPOSE_OT_PathFromRoot,
     INTERPOSE_OT_PathRefresh,
     INTERPOSE_OT_PathEdit,
 )
