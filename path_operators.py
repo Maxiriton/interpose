@@ -142,7 +142,7 @@ class INTERPOSE_OT_PathRefresh(Operator):
 class INTERPOSE_OT_PathEdit(Operator):
     """Edit the character's path in the viewport: click the ground to put a waypoint on the current frame (or move
     the one there), drag a waypoint to move it, Shift-drag to draw the path from the current frame to the range's
-    end, X or Delete removes the waypoint under the mouse. Esc, Enter or right click to finish"""
+    end, X or Delete removes the waypoint under the mouse. Esc, Enter, right click or this button again to finish"""
     bl_idname = "interpose.path_edit"
     bl_label = "Edit Path"
     bl_options = {'REGISTER'}
@@ -154,6 +154,11 @@ class INTERPOSE_OT_PathEdit(Operator):
 
     def invoke(self, context, event):
         from . import generation
+        if path_draw.editing is not None:
+            # The button again while the tool runs: it finishes, as with Enter (on its next event: a timer's)
+            path_draw.editing["finish"] = True
+            path_track.tag_redraw()
+            return {'FINISHED'}
         rig, state = _editable_character(context)
         region = next((r for r in context.area.regions if r.type == 'WINDOW'), None)
         if region is None:
@@ -168,14 +173,17 @@ class INTERPOSE_OT_PathEdit(Operator):
         state.show_path = True
         if generation.current_task is None:
             path_track.refresh_roots(context, rig)
-        path_draw.editing = {"character": rig.name, "hover": None, "stroke": None}
+        path_draw.editing = {"character": rig.name, "hover": None, "stroke": None, "finish": False}
+        # Ticks, so a finish asked by the button is seen without waiting for the mouse
+        self.timer = context.window_manager.event_timer_add(0.1, window=context.window)
         context.window_manager.modal_handler_add(self)
         self._header(context)
         return {'RUNNING_MODAL'}
 
     def _header(self, context):
         self.area.header_text_set("Edit Path: click the ground to put a waypoint on the current frame, drag one to "
-                                  "move it, Shift-drag to draw, X to remove; Esc, Enter or right click to finish")
+                                  "move it, Shift-drag to draw, X to remove; Esc, Enter, right click or Edit Path to "
+                                  "finish")
 
     def _rig(self):
         rig = bpy.data.objects.get(self.rig_name)
@@ -205,6 +213,9 @@ class INTERPOSE_OT_PathEdit(Operator):
         return core_path.nearest(points, mouse, PICK_RADIUS * context.preferences.system.ui_scale)
 
     def _finish(self, context):
+        if self.timer is not None:
+            context.window_manager.event_timer_remove(self.timer)
+            self.timer = None
         path_draw.editing = None
         self.area.header_text_set(None)
         path_track.tag_redraw()
@@ -214,6 +225,9 @@ class INTERPOSE_OT_PathEdit(Operator):
         if rig is None or self.area.type != 'VIEW_3D':
             self._finish(context)
             return {'CANCELLED'}
+        if path_draw.editing is None or path_draw.editing.get("finish"):
+            self._finish(context)
+            return {'FINISHED'}
         state = rig.interpose
         mouse = self._mouse(event)
         busy = self.drag is not None or self.stroke is not None or self.press is not None

@@ -354,10 +354,9 @@ class INTERPOSE_PT_PathPanel(Panel):
             _wrapped(layout, f"{backend.label} doesn't follow a path: the waypoints are ignored", 'INFO')
         from . import path_draw
         editing = path_draw.editing is not None and path_draw.editing.get("character") == rig.name
-        row = layout.row()
-        row.enabled = not editing
-        row.operator("interpose.path_edit", text="Editing Path..." if editing else "Edit Path", icon='CURVE_PATH',
-                     depress=editing)
+        # While the tool runs, the same button finishes it
+        layout.operator("interpose.path_edit", text="Editing Path..." if editing else "Edit Path", icon='CURVE_PATH',
+                        depress=editing)
         layout.prop(state, "path_mode", expand=True)
         row = layout.row()
         row.template_list("INTERPOSE_UL_PathPoints", "", state, "path_points", state, "path_points_active_index",

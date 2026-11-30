@@ -7,8 +7,9 @@ Opens a window for about half a minute. tests/run_tests.py --gui runs it with it
 can reach your preferences; --enable-event-simulate makes Blender ignore the real mouse and keyboard meanwhile.
 Checks: a click on the ground puts a waypoint on the current frame (or moves the one there), a waypoint dragged,
 a drag cancelled with Esc, X on a waypoint, a stroke drawn with Shift, each edit an undo step, the view's navigation
-passing through (a middle mouse drag), right click leaving the tool. Simulated keys don't reach Blender's own keymaps
-(Ctrl+Z or the numpad do nothing, with or without the tool): the undo steps are checked with the Undo operator.
+passing through (a middle mouse drag), Edit Path again (the panel's button) and right click leaving the tool.
+Simulated keys don't reach Blender's own keymaps (Ctrl+Z or the numpad do nothing, with or without the tool): the
+undo steps are checked with the Undo operator.
 """
 import math
 import os
@@ -191,6 +192,19 @@ def steps():
     with ui.override():
         bpy.ops.view3d.view_axis(type='TOP')
     yield 0.3
+
+    # Edit Path again (the panel's button, pressed while the tool runs) finishes it, as Enter does
+    with ui.override():
+        result = bpy.ops.interpose.path_edit('INVOKE_DEFAULT')
+    yield 0.4
+    checks.check(result == {'FINISHED'} and path_draw.editing is None, f"Edit Path again finishes the tool ({result})")
+    count = len(rig.interpose.path_points)
+    yield from click((2.0, 2.0))
+    checks.check(len(rig.interpose.path_points) == count, "after it, a click doesn't add a waypoint")
+    with ui.override():
+        result = bpy.ops.interpose.path_edit('INVOKE_DEFAULT')
+    yield 0.3
+    checks.check(result == {'RUNNING_MODAL'} and path_draw.editing is not None, "and once more starts it again")
 
     # Right click leaves the tool
     yield from press_release('RIGHTMOUSE', x, y)
