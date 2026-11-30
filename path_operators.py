@@ -170,7 +170,9 @@ class INTERPOSE_OT_PathEdit(Operator):
         self.press = None  # (mouse, shift) of a press on the ground
         self.drag = None  # (index, frame, the waypoints before) of a waypoint dragged
         self.stroke = None  # ground points of a stroke being drawn
+        # The path shown while it is edited: the character's option and the viewport's overlays on
         state.show_path = True
+        context.space_data.overlay.show_overlays = True
         if generation.current_task is None:
             path_track.refresh_roots(context, rig)
         path_draw.editing = {"character": rig.name, "hover": None, "stroke": None, "finish": False}

@@ -6,6 +6,8 @@
 - the key poses' roots, in blue with their frame, as recorded when generating or by Refresh;
 - the root's path in the generated motion, in green, to compare with the path;
 - the root on the current frame, in white.
+Shown when the character's Show Path is on (the Path panel's header, or the viewport's Overlays popover: its Interpose
+section) and the viewport's overlays are.
 
 What is drawn (PathLayout) is computed by path_layout, in world space; drawing only reads it.
 """
@@ -84,11 +86,33 @@ def path_layout(rig, current_root=None):
 
 
 def shown_character(context):
-    """The panel's character, if its path is shown"""
+    """The panel's character, if its path is shown: its Show Path option on (the Path panel's header, the viewport's
+    Overlays popover), and the viewport's overlays on"""
+    space = getattr(context, "space_data", None)
+    if space is not None and space.type == 'VIEW_3D' and not space.overlay.show_overlays:
+        return None
     rig, state = get_character(context)
     if rig is None or not state.show_path:
         return None
     return rig
+
+
+class INTERPOSE_PT_PathOverlay(bpy.types.Panel):
+    """In the viewport's Overlays popover: the panel's character's path shown or hidden"""
+    bl_label = "Interpose"
+    bl_idname = "INTERPOSE_PT_path_overlay"
+    bl_parent_id = "VIEW3D_PT_overlay"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'HEADER'
+
+    def draw(self, context):
+        layout = self.layout
+        layout.active = context.space_data.overlay.show_overlays
+        rig, state = get_character(context)
+        if rig is None:
+            layout.label(text="No character")
+            return
+        layout.prop(state, "show_path", text="Character Path")
 
 
 ### Drawing
@@ -197,6 +221,7 @@ _handlers = []
 
 
 def register():
+    bpy.utils.register_class(INTERPOSE_PT_PathOverlay)
     space = bpy.types.SpaceView3D
     _handlers.append(space.draw_handler_add(draw_view, (), 'WINDOW', 'POST_VIEW'))
     _handlers.append(space.draw_handler_add(draw_labels, (), 'WINDOW', 'POST_PIXEL'))
@@ -206,3 +231,4 @@ def unregister():
     for handler in _handlers:
         bpy.types.SpaceView3D.draw_handler_remove(handler, 'WINDOW')
     _handlers.clear()
+    bpy.utils.unregister_class(INTERPOSE_PT_PathOverlay)

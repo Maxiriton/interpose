@@ -30,7 +30,7 @@ Interpose is a Blender extension (Blender 5.2+): the user poses their own rig at
 | `segment_operators.py` | Add, remove, split, select prompt segments, previous / next |
 | `segment_draw.py` | Prompt segments drawn as bands in the Dope Sheet and Graph Editor (layout and hit test as plain functions), View menu toggle |
 | `path_track.py` | The character's path (`Object.interpose.path_points`) read and written as `core.path` waypoints, in its ground frame (`ground_matrix`, where the model's armature is placed); the roots and the generated path recorded for drawing (ID properties) |
-| `path_draw.py` | The path drawn in the 3D viewport (layout as a plain function, `path_layout`): waypoints, path, key poses' roots, generated root path, current root |
+| `path_draw.py` | The path drawn in the 3D viewport (layout as a plain function, `path_layout`): waypoints, path, key poses' roots, generated root path, current root; hidden with the viewport's overlays; its toggle in the Overlays popover (`INTERPOSE_PT_path_overlay`) |
 | `path_operators.py` | Add, remove, clear waypoints, Refresh Key Poses, the Edit Path tool (modal: click, drag, Shift-drag stroke, X; its button again finishes it) |
 | `segment_mouse.py` | The bands handled with the mouse (keymap items passing the event through off the bands): hover, click, drag, popup, menu |
 | `generate_operators.py` | Generate and Regenerate Segment (modal, Esc cancels; `execute` blocks, for scripts and tests), cancel, Clear Generated Keys, start / stop the model |

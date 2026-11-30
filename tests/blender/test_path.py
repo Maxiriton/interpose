@@ -197,6 +197,22 @@ def main():
     checks.check(bpy.ops.interpose.path_remove() == {'FINISHED'} and len(state.path_points) == 2, "Remove Waypoint")
     checks.check(bpy.ops.interpose.path_refresh() == {'FINISHED'}, "Refresh Key Poses")
     checks.check(draw_panel(ui.INTERPOSE_PT_PathPanel) == [], "Path panel draws")
+    # Shown with the character's option and the viewport's overlays (a 3D viewport of the file's screens)
+    from types import SimpleNamespace
+    space = next(s for screen in bpy.data.screens for area in screen.areas for s in area.spaces if s.type == 'VIEW_3D')
+    view = SimpleNamespace(scene=scene, space_data=space)
+    space.overlay.show_overlays = True
+    checks.check(path_draw.shown_character(view) == rig, "path shown: the character's option and the overlays on")
+    space.overlay.show_overlays = False
+    checks.check(path_draw.shown_character(view) is None, "overlays off: the path hidden")
+    space.overlay.show_overlays = True
+    state.show_path = False
+    checks.check(path_draw.shown_character(view) is None, "Show Path off: the path hidden")
+    state.show_path = True
+    errors = []
+    from test_panel import CheckingLayout
+    path_draw.INTERPOSE_PT_PathOverlay.draw(type("Panel", (), {"layout": CheckingLayout(errors)})(), view)
+    checks.check(errors == [], "the Overlays popover's Interpose section draws")
     checks.check(bpy.ops.interpose.path_clear('EXEC_DEFAULT') == {'FINISHED'} and len(state.path_points) == 0,
                  "Clear Path")
     checks.check(path_track.display_path(state) is None and path_draw.path_layout(rig).path == [],

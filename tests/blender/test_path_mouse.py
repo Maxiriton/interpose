@@ -120,9 +120,11 @@ def steps():
     ui.rv3d.view_location = (0.5, -1.0, 0.0)
     ui.rv3d.view_distance = 5.0
     yield 0.3
+    space.overlay.show_overlays = False
     with ui.override():
         result = bpy.ops.interpose.path_edit('INVOKE_DEFAULT')
     checks.check(result == {'RUNNING_MODAL'} and path_draw.editing is not None, f"Edit Path started ({result})")
+    checks.check(space.overlay.show_overlays, "Edit Path turns the viewport's overlays on")
     yield 0.3
 
     # Clicks on the ground
