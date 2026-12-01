@@ -329,6 +329,56 @@ class INTERPOSE_PT_GeneratePanel(Panel):
             layout.operator("interpose.clear_generated_keys", icon='TRASH')
 
 
+class INTERPOSE_PT_PathPanel(Panel):
+    """The character's path on the ground: timed waypoints its root goes through"""
+    bl_label = "Path"
+    bl_idname = "INTERPOSE_PT_PathPanel"
+    bl_parent_id = "INTERPOSE_PT_GeneratePanel"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Interpose'
+
+    @classmethod
+    def poll(cls, context):
+        return get_character(context)[0] is not None
+
+    def draw_header(self, context):
+        _rig, state = get_character(context)
+        self.layout.prop(state, "show_path", text="")
+
+    def draw(self, context):
+        layout = self.layout
+        rig, state = get_character(context)
+        backend = active_backend(context)
+        if not backend.capabilities.root_path:
+            _wrapped(layout, f"{backend.label} doesn't follow a path: the waypoints are ignored", 'INFO')
+        from . import path_draw
+        editing = path_draw.editing is not None and path_draw.editing.get("character") == rig.name
+        # While the tool runs, the same button finishes it
+        layout.operator("interpose.path_edit", text="Editing Path..." if editing else "Edit Path", icon='CURVE_PATH',
+                        depress=editing)
+        layout.prop(state, "path_mode", expand=True)
+        row = layout.row()
+        row.template_list("INTERPOSE_UL_PathPoints", "", state, "path_points", state, "path_points_active_index",
+                          rows=3)
+        col = row.column(align=True)
+        col.operator("interpose.path_add", text="", icon='ADD')
+        col.operator("interpose.path_remove", text="", icon='REMOVE')
+        col.separator()
+        col.operator("interpose.path_clear", text="", icon='X')
+        layout.operator("interpose.path_from_root", icon='OUTLINER_DATA_ARMATURE')
+        layout.operator("interpose.path_refresh", icon='FILE_REFRESH')
+
+
+class INTERPOSE_UL_PathPoints(UIList):
+    """The waypoints of a character's path: frame and position on its ground"""
+    def draw_item(self, context, layout, data, item, icon, active_data, active_property, index):
+        row = layout.row(align=True)
+        row.prop(item, "frame", text="", emboss=False)
+        row.prop(item, "location", index=0, text="X")
+        row.prop(item, "location", index=1, text="Y")
+
+
 RIG_SETUP_PANEL = "INTERPOSE_PT_RigProfilePanel"
 
 
@@ -579,6 +629,8 @@ classes = (
     INTERPOSE_PT_RigAdvancedPanel,
     INTERPOSE_MT_ProfileFiles,
     INTERPOSE_PT_GeneratePanel,
+    INTERPOSE_UL_PathPoints,
+    INTERPOSE_PT_PathPanel,
     INTERPOSE_MT_EditorMenu,
 )
 

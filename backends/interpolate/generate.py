@@ -38,13 +38,36 @@ def key_arrays(request, joint_names):
 def segments(request, joint_names):
     """Yield (first frame, rotations (frames, joints, 4), root positions (frames, 3)) for each segment between
     two key poses, covering request.start_frame to request.end_frame once. Before the first key pose and after
-    the last one, the nearest key pose is held."""
+    the last one, the nearest key pose is held. With a root path, the root's ground position follows it
+    (follow_path)."""
     for first, rotations, roots in _segments(request, joint_names):
         # The motion around the range only guides the interpolation
         low = max(0, request.start_frame - first)
         high = min(len(rotations), request.end_frame - first + 1)
         if low < high:
-            yield first + low, rotations[low:high], roots[low:high]
+            yield first + low, rotations[low:high], follow_path(request, joint_names, first + low, roots[low:high])
+
+
+def follow_path(request, joint_names, first, roots):
+    """Root positions (frames, 3) from frame `first`, their ground position (x, y) on the request's root path: a
+    dense path as it is, waypoints linearly between them and the key poses. Frames outside the path keep theirs."""
+    path = request.root_path
+    if path is None:
+        return roots
+    frames = np.arange(first, first + len(roots), dtype=np.float64)
+    path_frames = np.asarray(path.frames, dtype=np.float64)
+    points = np.asarray(path.points, dtype=np.float64)
+    if not path.dense:
+        key_frames, _rotations, key_roots = key_arrays(request, joint_names)
+        chosen = {float(f): tuple(key_roots[k, :2]) for k, f in enumerate(key_frames)}
+        chosen.update({float(f): tuple(p) for f, p in zip(path_frames, points)})
+        path_frames = np.array(sorted(chosen))
+        points = np.array([chosen[f] for f in path_frames])
+    inside = (frames >= path_frames[0]) & (frames <= path_frames[-1])
+    roots = roots.copy()
+    roots[inside, 0] = np.interp(frames[inside], path_frames, points[:, 0])
+    roots[inside, 1] = np.interp(frames[inside], path_frames, points[:, 1])
+    return roots
 
 
 def _segments(request, joint_names):

@@ -125,8 +125,13 @@ def update_redraw(_self, _context):
 
 
 def generated_signature(segment):
-    """What a generation of the segment depended on (frames, prompt, seed), to tell when it was edited since"""
-    return f"{segment.frame_start}|{segment.frame_end}|{segment.seed}|{segment.prompt}"
+    """What a generation of the segment depended on (frames, prompt, seed, the path's waypoints in its frames), to
+    tell when it was edited since. Without waypoints, the same as before paths existed (files saved then stay
+    generated)."""
+    from .path_track import waypoints_signature
+    signature = f"{segment.frame_start}|{segment.frame_end}|{segment.seed}|{segment.prompt}"
+    path = waypoints_signature(segment.id_data.interpose, segment.frame_start, segment.frame_end)
+    return f"{signature}|path:{path}" if path else signature
 
 
 def segment_state(item):

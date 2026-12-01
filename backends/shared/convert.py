@@ -18,6 +18,11 @@ The conventions (checked with Kimodo in spikes/phase0 and phase1, the same in AR
 - Motion around the range (regenerating one prompt segment): generated with the range, its model frames
   constrained (whole body, hands and feet), as Kimodo's multi-prompt generation constrains the start of a segment
   with the end of the previous one. Only the range is returned.
+- Root path (trajectory): a "root2d" constraint, the root's ground position (x, z) on model frames, in the canonical
+  frame; no heading. Kimodo reads it as `smooth_root_2d` (its smoothed root), ARDY as its root's position (it reads
+  `root_2d`, else `smooth_root_2d`). A dense path is sampled on every model frame between its ends, waypoints go to
+  the nearest model frame; the model frames of key poses and of the motion around the range are left out (they
+  constrain the root already).
 """
 from __future__ import annotations
 
@@ -278,8 +283,7 @@ def context_samples(request, layout, timing, skip=()):
     """The model frames falling in the request's context motions (the motion just before and after its range):
     (model frame indices, global rotations (n, joints, 4), root positions (n, 3)), model axes, the context sampled at
     each one's time (slerp, lerp). The model frames in `skip` (key poses) are left out."""
-    times = np.interp(np.arange(timing.count, dtype=np.float64), np.asarray(timing.anchor_indices, dtype=np.float64),
-                      np.asarray(timing.anchors, dtype=np.float64))
+    times = model_frame_times(timing)
     indices, rotations, roots = [], [], []
     for motion, what in ((request.context_before, "before"), (request.context_after, "after")):
         if motion is None:
@@ -301,6 +305,38 @@ def context_samples(request, layout, timing, skip=()):
     return indices, np.concatenate(rotations), np.concatenate(roots)
 
 
+def model_frame_times(timing):
+    """The Blender frame (fractional) of each model frame of a Timing"""
+    return np.interp(np.arange(timing.count, dtype=np.float64), np.asarray(timing.anchor_indices, dtype=np.float64),
+                     np.asarray(timing.anchors, dtype=np.float64))
+
+
+def root_path_constraint(path, canonical, timing, skip=()):
+    """The "root2d" constraint of a core.motion.RootPath (model armature space, Blender axes), or None if no model
+    frame is left: (model frames, (x, z) in the canonical frame). skip: model frames left out (key poses, the motion
+    around the range)."""
+    frames = np.asarray(path.frames, dtype=np.float64)
+    points = np.asarray(path.points, dtype=np.float64)
+    if path.dense:
+        times = model_frame_times(timing)
+        inside = (times >= frames[0] - 1e-6) & (times <= frames[-1] + 1e-6)
+        indices = [i for i in np.nonzero(inside)[0].tolist() if i not in skip]
+        times = times[indices]
+        xy = np.stack((np.interp(times, frames, points[:, 0]), np.interp(times, frames, points[:, 1])), axis=1)
+    else:
+        nearest = np.rint(np.interp(frames, np.asarray(timing.anchors, dtype=np.float64),
+                                    np.asarray(timing.anchor_indices, dtype=np.float64))).astype(int).tolist()
+        # One point per model frame (the last one wins), none on a skipped one
+        by_index = {i: k for k, i in enumerate(nearest) if i not in skip and 0 <= i < timing.count}
+        indices = sorted(by_index)
+        xy = points[[by_index[i] for i in indices]] if indices else np.empty((0, 2))
+    if not indices:
+        return None
+    ground = np.concatenate((xy, np.zeros((len(xy), 1))), axis=1)
+    model = quat.rotate(canonical.rotation, to_model(ground) - canonical.origin)
+    return {"type": "root2d", "frame_indices": indices, "smooth_root_2d": model[:, [0, 2]].tolist()}
+
+
 def request_to_constraints(request, layout, model_fps, effectors=None):
     """The model's inputs for a GenerationRequest.
     effectors: {end-effector name: joints} (joints.END_EFFECTORS): partial key poses become end-effector
@@ -311,8 +347,9 @@ def request_to_constraints(request, layout, model_fps, effectors=None):
     range only.
     The canonical frame comes from the first frame of the motion before the range, else from the request's origin
     (the character on the first frame), else from the first key pose. Returns (constraints list for
-    the model's load_constraints_lst, Canonical, Timing). Without key pose nor context, the constraints list
-    is empty (prompt only). Raises ValueError if there is neither key pose, context nor origin."""
+    the model's load_constraints_lst, Canonical, Timing). The request's root path is a "root2d" constraint
+    (root_path_constraint), last. Without key pose, context nor path, the constraints list is empty (prompt only).
+    Raises ValueError if there is neither key pose, context nor origin."""
     frames, rotations, roots = key_poses_to_model(request, layout)
     before, after = request.context_before, request.context_after
     first = before.start_frame if before is not None else request.start_frame
@@ -329,8 +366,12 @@ def request_to_constraints(request, layout, model_fps, effectors=None):
         canonical = canonical_from(rotations, roots, layout)
     else:
         raise ValueError("A request without key pose needs an origin.")
+    path = None
+    if request.root_path is not None:
+        path = root_path_constraint(request.root_path, canonical, timing,
+                                    set(timing.key_indices) | set(context_indices))
     if not frames and not context_indices:
-        return [], canonical, timing
+        return ([path] if path is not None else []), canonical, timing
     # The key poses, then the context's model frames
     rotations = np.concatenate((rotations, context_rotations))
     roots = np.concatenate((roots, context_roots))
@@ -369,6 +410,8 @@ def request_to_constraints(request, layout, model_fps, effectors=None):
         if kind == "end-effector":
             constraint["joint_names"] = [layout.root]
         constraints.append(constraint)
+    if path is not None:
+        constraints.append(path)
     return constraints, canonical, timing
 
 

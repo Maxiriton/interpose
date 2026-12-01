@@ -18,7 +18,7 @@ from backends import process, protocol  # noqa: E402
 from backends.interpolate.generate import segments  # noqa: E402
 from backends.interpolate.skeleton import skeleton  # noqa: E402
 from core import roles  # noqa: E402
-from core.motion import GenerationRequest, Motion, Pose  # noqa: E402
+from core.motion import GenerationRequest, Motion, Pose, RootPath  # noqa: E402
 from core.skeleton import Skeleton  # noqa: E402
 
 WORKER = os.path.join(REPO, "backends", "interpolate", "worker.py")
@@ -74,6 +74,23 @@ class TestInterpolation(unittest.TestCase):
         # Halfway from frame 4 (the last one before) to frame 16 (the first one after)
         np.testing.assert_allclose(poses[10][0][head], turn(0.55), atol=1e-12)
         np.testing.assert_allclose(poses[10][1], (0.0, -0.55, 1.0), atol=1e-12)
+
+    def test_root_path(self):
+        """The root's ground position put on the path: a dense path as it is, waypoints linearly between them and
+        the key poses; the height and the frames outside the path untouched"""
+        names = skeleton().names
+        keys = {1: Pose({}, (0.0, 0.0, 1.0)), 21: Pose({}, (0.0, -2.0, 1.0))}
+        path = RootPath([1.0, 11.0], [(0.0, 0.0), (1.0, 0.0)])
+        request = GenerationRequest(1, 21, 24.0, keys, root_path=path)
+        roots = {f: root[i] for first, rot, root in segments(request, names)
+                 for i, f in enumerate(range(first, first + len(rot)))}
+        np.testing.assert_allclose(roots[6], (0.5, 0.0, 1.0))
+        np.testing.assert_allclose(roots[16], (0.0, -1.5, 1.0))
+        request.root_path = RootPath([11.0], [(1.0, -1.0)], dense=False)
+        roots = {f: root[i] for first, rot, root in segments(request, names)
+                 for i, f in enumerate(range(first, first + len(rot)))}
+        np.testing.assert_allclose(roots[6], (0.5, -0.5, 1.0))
+        np.testing.assert_allclose(roots[16], (0.5, -1.5, 1.0))
 
     def test_worker(self):
         worker = process.Worker([sys.executable, "-I", "-u", WORKER])

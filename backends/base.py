@@ -36,6 +36,8 @@ class Capabilities:
     motion_context: continues the motion around the range (GenerationRequest.context_before / context_after), so a
     single prompt segment can be regenerated without a jump where it meets its neighbours. context_duration: seconds
     of that motion it needs on each side (the add-on sends at least one frame more).
+    root_path: follows a path on the ground (GenerationRequest.root_path: the root's position on given frames, a
+    dense path or waypoints). Otherwise the character's path is ignored.
     """
     prompt: bool = False
     min_key_poses: int = 2
@@ -44,6 +46,7 @@ class Capabilities:
     transition_duration: float = 0.0
     motion_context: bool = False
     context_duration: float = 0.0
+    root_path: bool = False
     seed: bool = False
     max_duration: float | None = None
     native_fps: float | None = None
@@ -169,6 +172,8 @@ class Backend:
 
     def check_request(self, request):
         """Raises ValueError if the backend can't generate this request."""
+        if request.root_path is not None and not self.capabilities.root_path:
+            raise ValueError(f"{self.label} doesn't follow a path.")
         context = request.context_before is not None or request.context_after is not None
         if context and not self.capabilities.motion_context:
             raise ValueError(f"{self.label} doesn't continue the motion around a range.")

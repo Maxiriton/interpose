@@ -30,6 +30,7 @@ Interpose is a Blender extension for animators. You keep your rig, its controls 
 - **Your own rig**: the motion is written on its controls. Limbs you posed in IK stay in IK: their IK controls follow the generated motion.
 - **Any key poses**: two or more, one, or none at all (the prompt alone). A key pose can be partial: key only a hand, and the rest of the body is generated around it.
 - **Prompt segments**: a track of prompts per character ("walks forward" for 3 s, then "turns and waves"...). Generate the whole track with the model's own transitions, or regenerate one segment alone.
+- **A path on the ground**: place a few timed waypoints or draw a stroke in the viewport, and the character walks along it.
 - **Rig setup**: Rigify, Auto-Rig Pro and CloudRig rigs and skeletons (Mixamo, Unreal, SMPL, VRM, Daz, Character Creator...) set themselves up. Others are set up by picking their bones, and **Check Rig** tests what the controls really do.
 - **Models installed for you** from the add-on's preferences (their Python, packages and weights), with a check that gives a fix for each problem.
 - **Several characters per scene**, each with its own prompt, segments and settings.
@@ -42,6 +43,7 @@ Interpose is a Blender extension for animators. You keep your rig, its controls 
 - [Setting up a rig](#setting-up-a-rig)
 - [Generating the in-betweens](#generating-the-in-betweens)
 - [Prompt segments](#prompt-segments)
+- [A path on the ground](#a-path-on-the-ground)
 - [Writing prompts](#writing-prompts)
 - [Limits](#limits)
 - [Troubleshooting](#troubleshooting)
@@ -146,6 +148,19 @@ A character can follow several prompts one after the other: "walks forward" for 
 - **Generate** in the header (or **Generate Whole Track**) generates the whole track at once, with the model's own transitions between the segments. Each segment lasts 0.5 s at least. Kimodo generates up to 10 s per segment, the track can be longer; ARDY changes prompt at each boundary, with no length limit.
 - **Regenerate Segment** (the segment's menu, its popup, the Interpose menu, the Generate panel) generates one segment again, with its own prompt and seed, and leaves the rest of the track as it is: only the segment's frames get new Generated keys, in one undo step. The model joins the motion around it, so there is no jump at its boundaries. A neighbour never generated (hatched) isn't joined: generate it afterwards, or the whole track. To regenerate between two key poses, split the track there first.
 
+## A path on the ground
+
+Tell the character where to go: its path on the ground is a few **waypoints**, each one a place and a frame (the character's hips are there on that frame). With ARDY and Kimodo the motion follows it; the key poses stay where they are.
+
+- **Edit Path** (in the **Path** sub-panel of **Generate**, in the 3D viewport's sidebar) starts a tool in the viewport: **click the ground** to put a waypoint on the current frame (or move the one already there), **drag** a waypoint to move it, **Shift-drag** to draw the path as a stroke from the current frame to the end of the range (a waypoint every half second, at a steady pace), **X** or **Delete** on a waypoint removes it. The view's navigation still works; **Esc**, **Enter**, a right click or **Edit Path** again (the button shows **Editing Path...** meanwhile) leaves the tool. Each change is one undo step. Change frame in the timeline between clicks to time the waypoints.
+- **The panel** lists the waypoints (frame and position, both editable), with **+** (a waypoint on the current frame, at the 3D cursor), **−**, and **Clear**. The checkbox in its header shows or hides the path, as does **Character Path** in the viewport's **Overlays** menu (its **Interpose** section). The path is hidden with the viewport's overlays; Edit Path turns them back on.
+- **Path from Root Keys** (Path panel): block the character's travel with the rig's **root** control (Rigify's `root`, Auto-Rig Pro's `c_traj`, CloudRig's `Root`), keyed where the character should be on a few frames, without posing it: each of those keys becomes a waypoint, where the root puts the hips (the body as at rest relative to the root, so the pose and a generated motion don't count). Keys on a key pose's frame are left out (the key pose is on the path already). It replaces the waypoints between the first and last of those frames.
+- **Follow**: **Path** (the default): the character goes through each waypoint on its frame, along a smooth curve through them and your key poses, at a steady pace between two of them. **Waypoints**: only the waypoints, the model chooses the way between them.
+- **In the viewport**, the path (orange) starts where the character stands on the first frame of the range, goes through its waypoints (with their frame) and its key poses (blue), and ends at the last waypoint; after it, the motion is free. The path of the generated motion is drawn in green to compare, and the character's hips on the current frame in white. The key poses' positions are measured when you generate and when the tool starts; **Refresh Key Poses** measures them again after you moved a key pose.
+- **Relative to the character**: the waypoints are stored on the character, in its own frame (its object's position and turn). Move or turn the character's object and its path comes along, like its generated motion.
+- **With prompt segments**, the waypoints are on the character's timeline, like the key poses: each segment follows the part of the path in its frames, and a regenerated segment follows the same path as the whole track. A waypoint added, moved or removed in a generated segment marks it as edited (hatched).
+- **How close**: the models keep the hips within about 4 cm of the path (their own tolerance, for a natural motion: the hips sway as the character walks). A waypoint on a key pose's frame is ignored (the key pose wins). Keep the path's speed believable for the prompt: about 1 to 1.5 m per second for "A person walks", faster for "A person runs".
+
 ## Writing prompts
 
 Kimodo and ARDY learned from the same motion capture descriptions ([BONES-SEED](https://huggingface.co/datasets/bones-studio/seed)): prompts written like them work best. This follows NVIDIA's own advice for Kimodo.
@@ -167,6 +182,7 @@ Examples from ARDY's own demo: "A person is walking backwards.", "A person side 
 - **Limbs posed in IK only**, with no FK control to write and no IK/FK switch (some older hand-made rigs), aren't supported: **Check Rig** names them.
 - **Rigify's IK limbs are a little shorter than its FK ones**, so in IK the elbows and knees can sit 1 or 2 cm from the generated motion, and a knee doesn't fully straighten (where the generated leg straightens, it stays bent a few cm and can pop forward). Hands and feet follow the motion.
 - Kimodo generates at most **10 s per prompt** (per segment with prompt segments).
+- **The path** sets where the hips go, not which way the character faces: the prompt decides that ("A person walks backwards" along a path walks backwards).
 - **One model on the GPU at a time**: choosing another one stops the previous one.
 - The keys can't be written faster than Blender evaluates the rig on each frame: on a character with heavy meshes, writing takes longer than generating.
 

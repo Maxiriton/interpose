@@ -44,13 +44,14 @@ def checkpoint_capabilities(checkpoint):
                         # The motion around a regenerated segment: two tokens of model frames, constrained
                         motion_context=True,
                         context_duration=(2 * models.TOKEN_FRAMES - 1) / checkpoint.fps,
-                        streaming=True)
+                        # Its root2d constraint: a dense path or waypoints
+                        root_path=True, streaming=True)
 
 
 class ArdyBackend(Backend):
     id = "ardy"
     label = "ARDY"
-    description = "NVIDIA ARDY: text prompt and key poses, any length, streamed window by window"
+    description = "NVIDIA ARDY: text prompt, key poses and a path, any length, streamed window by window"
     checkpoint_name = models.DEFAULT_MODEL
     capabilities = checkpoint_capabilities(models.checkpoint(models.DEFAULT_MODEL))
     joint_map = models.checkpoint(models.DEFAULT_MODEL).joint_map

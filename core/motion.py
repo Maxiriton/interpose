@@ -94,6 +94,38 @@ class Motion:
 
 
 @dataclass
+class RootPath:
+    """The root's ground position on some frames, for a backend following a path (Capabilities.root_path).
+
+    frames: Blender frames (sorted, increasing). points: (x, y) of the root on each one, in the model armature's
+    space like Pose.root_position (its height is the model's to choose). dense: the path on every frame from the first
+    to the last one (the backend samples it on each of its own frames between them); otherwise waypoints, each one
+    on its frame only, the motion free in between.
+    """
+    frames: list[float] = field(default_factory=list)
+    points: list[tuple[float, float]] = field(default_factory=list)
+    dense: bool = True
+
+    def __post_init__(self):
+        if len(self.frames) != len(self.points):
+            raise ValueError("The root path needs one point per frame.")
+        if not self.frames:
+            raise ValueError("The root path is empty.")
+        if any(b <= a for a, b in zip(self.frames, self.frames[1:])):
+            raise ValueError("The root path's frames must increase.")
+        self.frames = [float(f) for f in self.frames]
+        self.points = [(float(p[0]), float(p[1])) for p in self.points]
+
+    def to_dict(self):
+        return {"frames": list(self.frames), "points": [list(p) for p in self.points], "dense": self.dense}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(frames=list(data["frames"]), points=[tuple(p) for p in data["points"]],
+                   dense=bool(data.get("dense", True)))
+
+
+@dataclass
 class GenerationRequest:
     """What a backend is asked to generate: a motion from start_frame to end_frame that hits the key poses.
 
@@ -105,6 +137,8 @@ class GenerationRequest:
     context_before / context_after: the motion already there just before start_frame (ending on start_frame - 1) and
     just after end_frame (starting on end_frame + 1), for a backend continuing it (Capabilities.motion_context): the
     result must join it without a jump, the transition being the backend's own. Never written back. None: free.
+    root_path: where the root goes on the ground (RootPath), for a backend following a path (Capabilities.root_path).
+    Its frames are in the range, or in the motion before it (where the path starts). None: no path.
     """
     start_frame: int
     end_frame: int
@@ -116,6 +150,7 @@ class GenerationRequest:
     segments: list[PromptSegment] = field(default_factory=list)
     context_before: Motion | None = None
     context_after: Motion | None = None
+    root_path: RootPath | None = None
 
     def __post_init__(self):
         if self.end_frame < self.start_frame:
@@ -144,6 +179,12 @@ class GenerationRequest:
                 raise ValueError(f"The motion {what} the range must {'end' if what == 'before' else 'start'} on "
                                  f"frame {frame}, not {edge}.")
 
+        if self.root_path is not None:
+            first = self.context_before.start_frame if self.context_before is not None else self.start_frame
+            if self.root_path.frames[0] < first - 1e-6 or self.root_path.frames[-1] > self.end_frame + 1e-6:
+                raise ValueError(f"The root path (frames {self.root_path.frames[0]:g}-{self.root_path.frames[-1]:g}) "
+                                 f"is outside the range {self.start_frame}-{self.end_frame}.")
+
     @property
     def duration(self):
         """Duration in seconds, from the first to the last frame included."""
@@ -161,6 +202,7 @@ class GenerationRequest:
             "segments": [segment.to_dict() for segment in self.segments],
             "context_before": self.context_before.to_dict() if self.context_before is not None else None,
             "context_after": self.context_after.to_dict() if self.context_after is not None else None,
+            "root_path": self.root_path.to_dict() if self.root_path is not None else None,
         }
 
     @classmethod
@@ -176,4 +218,5 @@ class GenerationRequest:
             segments=[PromptSegment.from_dict(s) for s in data.get("segments") or []],
             context_before=Motion.from_dict(data["context_before"]) if data.get("context_before") else None,
             context_after=Motion.from_dict(data["context_after"]) if data.get("context_after") else None,
+            root_path=RootPath.from_dict(data["root_path"]) if data.get("root_path") else None,
         )
