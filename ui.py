@@ -315,6 +315,7 @@ class INTERPOSE_PT_GeneratePanel(Panel):
             problem = draw_range(context, layout, rig, state, backend)
             if caps.prompt:
                 layout.operator("interpose.segment_add", icon='SEQ_STRIP_META')
+        layout.prop(state, "plant_feet")
 
         task = generation.current_task
         if task is not None:

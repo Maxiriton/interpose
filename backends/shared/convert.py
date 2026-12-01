@@ -428,6 +428,41 @@ def output_to_blender(global_rot_mats, root_positions, canonical, request, timin
     return quat_to_blender(rotations), to_blender(positions)
 
 
+# The models' foot contacts come in this order of roles: [left heel, left toe, right heel, right toe] (Kimodo's and
+# ARDY's `foot_contacts`, which their post-processing plants)
+CONTACT_ROLES = ("foot.L", "toes.L", "foot.R", "toes.R")
+
+
+def contact_joints(joint_map):
+    """The joints of a model's foot contacts, in their order (CONTACT_ROLES), from its role -> joint map"""
+    return [joint_map[role] for role in CONTACT_ROLES]
+
+
+def foot_contacts_4(foot_contacts):
+    """The models' foot contacts as (T, 4) (CONTACT_ROLES): on SOMA's 77 joints they have a third column per foot (the
+    toe's end), left out"""
+    foot_contacts = np.asarray(foot_contacts, dtype=np.float64)
+    if foot_contacts.shape[-1] == 6:
+        foot_contacts = foot_contacts[..., [0, 1, 3, 4]]
+    if foot_contacts.shape[-1] != 4:
+        raise ValueError(f"Foot contacts with {foot_contacts.shape[-1]} columns, 4 expected.")
+    return foot_contacts
+
+
+def contacts_to_blender(foot_contacts, times):
+    """A model's foot contacts (T, 4 or 6), on Blender frames at fractional model frame times: the nearest model
+    frame's. Returns (frames, 4) bools."""
+    foot_contacts = foot_contacts_4(foot_contacts)
+    index = np.clip(np.rint(np.asarray(times)).astype(int), 0, len(foot_contacts) - 1)
+    return foot_contacts[index] > 0.5
+
+
+def request_times(request, timing):
+    """The model frame time of each Blender frame of a request"""
+    frames = np.arange(request.start_frame, request.end_frame + 1)
+    return model_times(frames, timing.anchors, timing.anchor_indices)
+
+
 class FrameStream:
     """A request's Blender frames, converted as the model's frames come (a model generating window by window):
     each Blender frame is sent once the model frames around its time are there. Same results as output_to_blender
@@ -440,23 +475,28 @@ class FrameStream:
         self.times = model_times(frames, timing.anchors, timing.anchor_indices)
         self.rotations = np.empty((0, 0, 4))
         self.positions = np.empty((0, 3))
+        self.contacts = None
         self.sent = 0
 
     @property
     def done(self):
         return self.sent >= len(self.times)
 
-    def add(self, global_rot_mats, root_positions):
-        """The next model frames: global_rot_mats (n, joints, 3, 3), root_positions (n, 3), canonical frame"""
+    def add(self, global_rot_mats, root_positions, foot_contacts=None):
+        """The next model frames: global_rot_mats (n, joints, 3, 3), root_positions (n, 3), canonical frame;
+        foot_contacts (n, 4): the model's, if it gives them (CONTACT_ROLES)"""
         rotations, positions = self.canonical.undo(quat.from_matrix(global_rot_mats),
                                                    np.asarray(root_positions, dtype=np.float64))
         self.rotations = rotations if not len(self.rotations) else np.concatenate((self.rotations, rotations))
         self.positions = np.concatenate((self.positions, positions))
+        if foot_contacts is not None:
+            foot_contacts = foot_contacts_4(foot_contacts)
+            self.contacts = foot_contacts if self.contacts is None else np.concatenate((self.contacts, foot_contacts))
 
     def ready(self, final=False):
-        """(first Blender frame, rotations from rest (frames, joints, 4), root positions (frames, 3)), Blender
-        conventions, of the frames complete since the last call; None if there are none. final: the model frames
-        are all there (the last ones may stop short of the range's end)."""
+        """(first Blender frame, rotations from rest (frames, joints, 4), root positions (frames, 3), foot contacts
+        (frames, 4) or None), Blender conventions, of the frames complete since the last call; None if there are
+        none. final: the model frames are all there (the last ones may stop short of the range's end)."""
         last = len(self.positions) - 1
         if last < 0:
             return None
@@ -465,4 +505,7 @@ class FrameStream:
             return None
         first, self.sent = self.sent, count
         rotations, positions = resample(self.rotations, self.positions, self.times[first:count])
-        return self.start_frame + first, quat_to_blender(rotations), to_blender(positions)
+        contacts = None
+        if self.contacts is not None and len(self.contacts) == len(self.positions):
+            contacts = contacts_to_blender(self.contacts, self.times[first:count])
+        return self.start_frame + first, quat_to_blender(rotations), to_blender(positions), contacts

@@ -100,6 +100,9 @@ def run_base(checks, rig):
     checks.check(task.frame_messages >= 2, f"the motion streamed window by window ({task.frame_messages} messages)")
     common.key_poses_kept(checks, rig, before, "base")
     in_fk(rig, lambda: check_follows_model(checks, rig, range(1, 121), "base, in FK"))
+    # The feet planted on ARDY's contacts; played in IK too (the IK snap follows the planted FK motion)
+    in_fk(rig, lambda: bootstrap.check_feet(checks, rig, task, "base, in FK"))
+    bootstrap.check_feet(checks, rig, task, "base, in IK")
     first = common.motion_snapshot(rig, range(1, 121))
 
     task = common.generate(checks, "base, second generation (model loaded)")

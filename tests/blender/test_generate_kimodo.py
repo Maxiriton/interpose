@@ -137,7 +137,7 @@ def run_base(checks, kimodo_python, out_dir, spike_dump):
     rig = setup(kimodo_python)
     keys = [1, 61, 120]
     before = motion_snapshot(rig, keys)
-    generate(checks, "base, first generation (starts Kimodo, loads the model)")
+    task = generate(checks, "base, first generation (starts Kimodo, loads the model)")
     model = rig.interpose.model_armature
     checks.check(len(model.data.bones) == 77, f"SOMA armature built from the Kimodo install ({len(model.data.bones)} bones)")
 
@@ -157,6 +157,7 @@ def run_base(checks, kimodo_python, out_dir, spike_dump):
 
     key_poses_kept(checks, rig, before, "base")
     check_follows_model(checks, rig, range(1, 121), "base")
+    bootstrap.check_feet(checks, rig, task, "base")
     first = motion_snapshot(rig, range(1, 121))
     save_snapshot(first, os.path.join(out_dir, "base.json"))
 
@@ -569,6 +570,7 @@ def run_segment(checks, kimodo_python):
     checks.check(mean_dist > 5.0, f"segment 2 is a new motion ({mean_dist:.1f} cm from the previous one)")
     key_poses_kept(checks, rig, {f: motion_before[f] for f in key_frames}, "segment 2 regenerated")
     boundary_jumps(checks, rig, [151, 301], "segment 2 regenerated")
+    bootstrap.check_feet(checks, rig, task, "segment 2 regenerated")
     # Frame by frame across each boundary: the step onto the regenerated segment, or off it, is like its neighbours
     for boundary in (151, 301):
         steps = frame_steps(rig, list(range(boundary - 4, boundary + 5)))

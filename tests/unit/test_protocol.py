@@ -3,6 +3,7 @@
 Run with Blender's Python (tests/run_tests.py does it), from the repository root:
     <blender>/5.2/python/bin/python.exe -I -m unittest discover -s tests/unit
 """
+import json
 import math
 import os
 import sys
@@ -16,7 +17,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from backends import process, protocol  # noqa: E402
-from core.motion import GenerationRequest, Pose  # noqa: E402
+from core.motion import GenerationRequest, Motion, Pose  # noqa: E402
 from core.skeleton import Skeleton  # noqa: E402
 
 FAKE_WORKER = os.path.join(REPO, "tests", "fixtures", "fake_worker.py")
@@ -54,6 +55,20 @@ class TestEncoding(unittest.TestCase):
             protocol.motion_from_frames(chunks[:1] + [protocol.frames_message(1, 6, 30.0, rot[:1], np.zeros((1, 3)))], names)
         with self.assertRaisesRegex(ValueError, "don't match"):
             protocol.motion_from_frames(chunks, ["a"])
+        self.assertIsNone(motion.contacts)
+
+    def test_contacts(self):
+        """The models' foot contacts, joined like the frames; dropped when a chunk has none"""
+        names = ["a", "b"]
+        rot = np.tile((1.0, 0.0, 0.0, 0.0), (4, 2, 1))
+        chunks = [protocol.frames_message(1, 3, 30.0, rot[2:], np.ones((2, 3)), (["b"], [[1.0], [0.0]])),
+                  protocol.frames_message(1, 1, 30.0, rot[:2], np.zeros((2, 3)), (["b"], [[0.0], [1.0]]))]
+        motion = protocol.motion_from_frames(chunks, names)
+        self.assertEqual(motion.contacts, {"b": [False, True, True, False]})
+        again = Motion.from_dict(json.loads(json.dumps(motion.to_dict())))
+        self.assertEqual(again.contacts, motion.contacts)
+        chunks[1] = protocol.frames_message(1, 1, 30.0, rot[:2], np.zeros((2, 3)))
+        self.assertIsNone(protocol.motion_from_frames(chunks, names).contacts)
 
 
 class TestWorker(unittest.TestCase):

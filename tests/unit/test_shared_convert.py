@@ -262,10 +262,11 @@ class TestFrameStream(unittest.TestCase):
         rotations = quat.to_matrix(quat.normalize(rng.normal(size=(count, 5, 4))))
         positions = rng.normal(size=(count, 3))
         whole = convert.output_to_blender(rotations, positions, canonical, request, timing)
+        contacts = rng.random((count, 4)) > 0.5
         stream = convert.FrameStream(canonical, request, timing)
         chunks = []
         for start in range(0, count, 60):
-            stream.add(rotations[start:start + 60], positions[start:start + 60])
+            stream.add(rotations[start:start + 60], positions[start:start + 60], contacts[start:start + 60])
             chunk = stream.ready(final=start + 60 >= count)
             if chunk is not None:
                 chunks.append(chunk)
@@ -275,6 +276,10 @@ class TestFrameStream(unittest.TestCase):
         self.assertEqual([c[0] for c in chunks], [1, 49, 97])
         np.testing.assert_allclose(np.concatenate([c[1] for c in chunks]), whole[0], atol=1e-12)
         np.testing.assert_allclose(np.concatenate([c[2] for c in chunks]), whole[1], atol=1e-12)
+        # The contacts: each Blender frame takes the nearest model frame's
+        times = convert.request_times(request, timing)
+        np.testing.assert_array_equal(np.concatenate([c[3] for c in chunks]),
+                                      contacts[np.clip(np.rint(times).astype(int), 0, count - 1)])
         # A chunk holds only the frames whose model time is there: the first window (model frames 0-59) ends at
         # Blender frame 48 (model time 58.75); frame 49 (60.0) needs the next window
         self.assertEqual(len(chunks[0][2]), 48)

@@ -63,10 +63,13 @@ class Pose:
 
 @dataclass
 class Motion:
-    """A pose on every frame, from start_frame, at the given fps (Blender frame numbers)."""
+    """A pose on every frame, from start_frame, at the given fps (Blender frame numbers).
+    contacts: {joint name: one bool per pose}, the frames where the model has that joint on the ground (its feet and
+    toes), when the backend sends them; None otherwise."""
     fps: float
     start_frame: int
     poses: list[Pose] = field(default_factory=list)
+    contacts: dict[str, list[bool]] | None = None
 
     @property
     def end_frame(self):
@@ -85,12 +88,18 @@ class Motion:
         return self.poses[index]
 
     def to_dict(self):
-        return {"fps": self.fps, "start_frame": self.start_frame, "poses": [p.to_dict() for p in self.poses]}
+        data = {"fps": self.fps, "start_frame": self.start_frame, "poses": [p.to_dict() for p in self.poses]}
+        if self.contacts is not None:
+            data["contacts"] = {name: [bool(c) for c in values] for name, values in self.contacts.items()}
+        return data
 
     @classmethod
     def from_dict(cls, data):
+        contacts = data.get("contacts")
         return cls(fps=float(data["fps"]), start_frame=int(data["start_frame"]),
-                   poses=[Pose.from_dict(p) for p in data.get("poses", [])])
+                   poses=[Pose.from_dict(p) for p in data.get("poses", [])],
+                   contacts={name: [bool(c) for c in values] for name, values in contacts.items()}
+                   if contacts is not None else None)
 
 
 @dataclass
