@@ -131,6 +131,10 @@ class INTERPOSE_CharacterState(PropertyGroup):
                              description="Keep the feet planted while they are on the ground, and never through it: "
                                          "the legs bent and the hips lowered where the rig's proportions differ from "
                                          "the model's", override=OVERRIDABLE)
+    show_contacts: BoolProperty(name="Foot Contacts", default=True, update=path_track.update_redraw,
+                                description="Draw where the feet are planted in the 3D viewport: a ring at each "
+                                            "footprint, brighter under the feet on the ground on the current frame",
+                                override=OVERRIDABLE)
     model_armature: PointerProperty(type=bpy.types.Object, name="Model Armature", poll=is_armature,
                                     description="The motion model's skeleton, built by the add-on for this character",
                                     override=OVERRIDABLE)

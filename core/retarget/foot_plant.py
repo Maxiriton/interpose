@@ -195,6 +195,35 @@ def _runs(mask):
     return list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)))
 
 
+def cleaned(heel, toe):
+    """(heel, toe or None, down): a foot's contacts as they are planted (clean_contacts), down while either is"""
+    heel = clean_contacts(heel)
+    toe = clean_contacts(toe) if toe is not None else None
+    down = clean_contacts(heel | toe if toe is not None else heel)
+    return heel, toe, down
+
+
+def planted_points(rig_legs, rotations, hips_positions, contacts):
+    """Where each foot is planted, frame by frame: {side: [None, or ("heel", ankle (3,)) while the heel is down, or
+    ("toe", ball of the foot (3,)) while only the toes are]}, for the model poses given (corrected by plant: the
+    rig's planted points)"""
+    points = rig_legs.predict(rotations, hips_positions)
+    result = {}
+    for leg in rig_legs.legs:
+        heel, toe, down = cleaned(*contacts[leg.side])
+        where = points[leg.side]
+        frames = []
+        for i in range(len(down)):
+            if not down[i]:
+                frames.append(None)
+            elif heel[i] or where["ball"] is None:
+                frames.append(("heel", where["ankle"][i]))
+            else:
+                frames.append(("toe", where["ball"][i]))
+        result[leg.side] = frames
+    return result
+
+
 def model_positions(names, parents, rest_heads, rotations, root_positions):
     """The model joints' heads (T, joints, 3) from rotations from rest {joint: (T, 4)} (a joint missing keeps its
     parent's) and the root joint's head (T, 3). names / parents (index or -1) / rest_heads: the skeleton, parents
@@ -392,11 +421,7 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
     moved = {}
     stances = {}
     for leg in rig_legs.legs:
-        heel, toe = contacts[leg.side]
-        heel = clean_contacts(heel)
-        toe = clean_contacts(toe) if toe is not None else None
-        down = heel | toe if toe is not None else heel
-        down = clean_contacts(down)
+        heel, toe, down = cleaned(*contacts[leg.side])
         leg_points = points[leg.side]
         ankle = leg_points["ankle"]
         correction = np.zeros((count, 3))

@@ -113,6 +113,7 @@ class INTERPOSE_PT_PathOverlay(bpy.types.Panel):
             layout.label(text="No character")
             return
         layout.prop(state, "show_path", text="Character Path")
+        layout.prop(state, "show_contacts")
 
 
 ### Drawing

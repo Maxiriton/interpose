@@ -12,6 +12,10 @@ from .core.retarget import foot_plant
 from .core.retarget.snap import rest_offsets
 
 SIDES = ("L", "R")
+# Where the feet were planted, recorded on the character's state (an ID property, like path_track's): drawn by
+# contact_draw. {side: {"frames": [...], "toe": [0 heel / 1 toe...], "xyz": [x, y, z...]}}, in the character's ground
+# frame (the model armature's space, path_track.ground_matrix)
+CONTACTS_PROPERTY = "foot_contacts"
 # The roles foot_plant reads, besides the toes (optional)
 ROLES = ("hips",) + tuple(f"{role}.{side}" for side in SIDES for role in ("thigh", "shin", "foot"))
 # The prediction of the rig's legs must find them within this distance of where they are on the frames read on the
@@ -121,13 +125,15 @@ class Planted:
     the largest correction of an ankle (m), how far the prediction was from the rig on the frames read (m), the
     contacts used: {side: {"heel", "toe": {frame: bool}}}, and where the model's foot and toe joints are, scaled to
     the rig (model armature space): {side: {"heel", "toe": {frame: (x, y, z)}}} (the slide the rig adds to the
-    model's is the difference of their steps)"""
+    model's is the difference of their steps), and where the rig's feet are planted: {side: {frame: ("heel" or "toe",
+    (x, y, z))}} (ground frame, the frames in contact)"""
 
     def __init__(self, why="", stances=None, hips_drop=0.0, largest=0.0, prediction=0.0, contacts=None,
-                 model_feet=None):
+                 model_feet=None, points=None):
         self.planted = not why
         self.contacts = contacts or {}
         self.model_feet = model_feet or {}
+        self.points = points or {}
         self.why = why
         self.stances = stances or {}
         self.hips_drop = hips_drop
@@ -236,8 +242,60 @@ def plant_motion(motion, rig, model, rig_profile, backend, translation_scale, wr
             pose.root_position = (x, y, z - float(result.root_drop[i]))
     used = {side: {key: dict(zip(frames, map(bool, values))) for key, values in zip(("heel", "toe"), pair)
                    if values is not None} for side, pair in contacts.items()}
+    # Where the rig's feet are planted, with the corrected motion (the root's drop moves the hips joint as much)
+    corrected = dict(rotations)
+    corrected.update(result.rotations)
+    lowered = hips_positions - np.outer(result.root_drop, (0.0, 0.0, 1.0))
+    planted_points = foot_plant.planted_points(legs, corrected, lowered, contacts)
+    points = {side: {frames[i]: (kind, tuple(float(v) for v in where))
+                     for i, entry in enumerate(values) if entry is not None for kind, where in (entry,)}
+              for side, values in planted_points.items()}
     scaled = {side: {key: dict(zip(frames, map(tuple, (np.asarray(where) * legs.scale).tolist())))
                      for key, where in values.items() if key in ("heel", "toe") and where is not None}
               for side, values in feet.items()}
     return Planted(stances=result.stances, hips_drop=result.hips_drop, largest=result.largest, prediction=worst,
-                   contacts=used, model_feet=scaled)
+                   contacts=used, model_feet=scaled, points=points)
+
+
+### Recorded for the viewport
+
+def recorded_contacts(state):
+    """{side: {frame: ("heel" or "toe", (x, y, z))}} where the feet were planted, as recorded on the character
+    (ground frame)"""
+    data = state.get(CONTACTS_PROPERTY)
+    result = {}
+    if data is None:
+        return result
+    for side in SIDES:
+        item = data.get(side)
+        if item is None:
+            continue
+        frames, toes, xyz = list(item.get("frames", ())), list(item.get("toe", ())), list(item.get("xyz", ()))
+        result[side] = {int(f): ("toe" if toes[i] else "heel", tuple(float(v) for v in xyz[3 * i:3 * i + 3]))
+                        for i, f in enumerate(frames) if i < len(toes) and 3 * i + 2 < len(xyz)}
+    return result
+
+
+def record_contacts(rig, planted, first, last):
+    """Record where the feet were planted on frames first to last (a Planted, or None when they weren't): what was
+    recorded on those frames is replaced, the rest kept (a segment regenerated alone)"""
+    recorded = recorded_contacts(rig.interpose)
+    data = {}
+    for side in SIDES:
+        frames = {f: v for f, v in recorded.get(side, {}).items() if not first <= f <= last}
+        if planted is not None and planted.planted:
+            frames.update({f: v for f, v in planted.points.get(side, {}).items() if first <= f <= last})
+        order = sorted(frames)
+        data[side] = {"frames": order, "toe": [1 if frames[f][0] == "toe" else 0 for f in order],
+                      "xyz": [v for f in order for v in frames[f][1]]}
+    rig.interpose[CONTACTS_PROPERTY] = data
+    from .path_track import tag_redraw
+    tag_redraw()
+
+
+def clear_contacts(rig):
+    """Forget where the feet were planted (Clear Generated Keys)"""
+    if CONTACTS_PROPERTY in rig.interpose:
+        del rig.interpose[CONTACTS_PROPERTY]
+    from .path_track import tag_redraw
+    tag_redraw()

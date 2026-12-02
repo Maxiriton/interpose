@@ -282,6 +282,28 @@ def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, requi
     checks.check(feet["steps"] > 0, f"{label}: the feet have contacts")
     checks.below(feet["slide"], slide, f"{label}: the feet stay planted, slide added to the model's (cm per frame)")
     checks.below(feet["sink"], sink, f"{label}: the feet don't go through the ground (cm)")
+    # Drawn in the viewport: on each contact frame, the bright ring under the planted heel or ball of the foot
+    from interpose import contact_draw, path_track
+    profile = rig.data.interpose_profile.to_core()
+    ground = path_track.ground_matrix(rig)
+    scene = bpy.context.scene
+    original = scene.frame_current
+    worst, shown = 0.0, 0
+    for frame in range(task.start_frame, task.end_frame + 1, 3):
+        layout = contact_draw.contact_layout(rig, frame)
+        if not layout.active:
+            continue
+        scene.frame_set(frame)
+        for contact in layout.active:
+            role = "foot" if contact.kind == "heel" else "toes"
+            bone = profile.binding(f"{role}.{contact.side}").read_bone
+            foot = ground.inverted() @ (rig.matrix_world @ rig.pose.bones[bone].head)
+            center = ground.inverted() @ contact.center
+            worst = max(worst, (foot.xy - center.xy).length * 100)
+            shown += 1
+    scene.frame_set(original)
+    checks.check(shown > 0, f"{label}: contacts drawn under the feet ({shown} on every third frame)")
+    checks.below(worst, 0.5, f"{label}: the contacts drawn under the planted points (cm)")
     return feet
 
 

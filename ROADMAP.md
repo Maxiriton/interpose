@@ -294,7 +294,7 @@ Left from Phase 5, important but kept for after the first release:
 
   The suite measures the slide the rig adds to the model's on every generation it makes (`bootstrap.check_feet`, limit 1 cm per frame): Kimodo on the Rigify rig 0.03 cm at most, a segment regenerated alone 0.03, ARDY 0.28 (in IK), Kimodo on Storm, Mike and the Mixamo characters 0 to 0.73. Played in IK, Rigify's knees follow the FK motion better than without planting (31 mm at worst in Kimodo's `ik` test, 44 mm before). Where the rig's feet still go below their rest height, the model's go below theirs (the feet roll), or Rigify's IK chain is shorter. Findings on the way: pinning the feet during a contact moved them up to 10 cm (Kimodo marks a foot in contact while it shuffles towards a key pose): the planted point follows the model's joint instead; a swinging straight leg bent by a hair when the hips go down for the other one made Rigify's IK knee jump: such a leg isn't solved again; contacts found on the feet of the interpolation backend's motion pinned feet gliding between key poses: only the models' contacts are used.
 
-  The planting takes 0.05 s for 4 s of motion.
+  The planting takes 0.05 s for 4 s of motion. After the user's first test: **Foot Contacts**, an overlay in the 3D viewport (the Overlays popover) showing where the feet are planted, a ring per footprint and the current frame's brighter (`contact_draw.py`).
 
 ## Decisions
 

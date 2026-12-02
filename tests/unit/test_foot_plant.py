@@ -318,6 +318,20 @@ class TestPlant(unittest.TestCase):
         for leg in self.rig.legs:
             self.assertGreater(points[leg.side]["tip"][:, 2].min(), leg.tip_rest[2] - 1e-6)
 
+    def test_planted_points(self):
+        """Where the feet are planted, for the overlay: the ankle while the heel is down, None in the air"""
+        result = self.plant()
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        points = fp.planted_points(self.rig, rotations, hips, self.contacts)
+        heel = fp.clean_contacts(self.contacts["L"][0])
+        ankle = self.rig.predict(rotations, hips)["L"]["ankle"]
+        for frame, entry in enumerate(points["L"]):
+            if heel[frame]:
+                self.assertEqual(entry[0], "heel")
+                np.testing.assert_allclose(entry[1], ankle[frame])
+            else:
+                self.assertIsNone(entry)
+
     def test_no_toes(self):
         self.rig = rig_legs(toes=False)
         result = self.plant()

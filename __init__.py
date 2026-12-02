@@ -29,6 +29,7 @@ from . import segment_draw
 from . import segment_mouse
 from . import path_operators
 from . import path_draw
+from . import contact_draw
 
 addon_modules = (
     preferences,
@@ -44,6 +45,7 @@ addon_modules = (
     segment_mouse,
     path_operators,
     path_draw,
+    contact_draw,
 )
 
 def register():

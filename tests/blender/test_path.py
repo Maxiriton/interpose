@@ -168,11 +168,38 @@ def main():
     checks.below(worst_distance(second, {75: expected[75.0], 90: expected[90.0]}), 0.5,
                  "the regenerated segment follows its part of the path (cm)")
 
-    # 7. Clear Generated Keys forgets the generated path
+    # 7. The feet's contacts drawn in the viewport (the interpolation backend gives none: recorded by hand here,
+    # as a model's generation records them): a footprint per run of a planted point, the current frame's under the foot
+    from interpose import contact_draw, planting
+    checks.check(not planting.recorded_contacts(state).get("L"), "no contact recorded without a model's contacts")
+    planted = planting.Planted(points={"L": {f: ("heel", (0.1, 0.2, 0.08)) for f in range(10, 20)}
+                                       | {f: ("toe", (0.1, 0.05, 0.02)) for f in range(20, 24)},
+                                       "R": {f: ("heel", (-0.1, 0.6, 0.08)) for f in range(30, 40)}})
+    planting.record_contacts(rig, planted, 1, 120)
+    layout = contact_draw.contact_layout(rig, 15)
+    ground = path_track.ground_matrix(rig)
+    checks.check([(c.side, c.kind) for c in layout.footprints] == [("L", "heel"), ("L", "toe"), ("R", "heel")],
+                 f"a footprint per planted run ({[(c.side, c.kind) for c in layout.footprints]})")
+    checks.check(len(layout.active) == 1 and layout.active[0].side == "L"
+                 and (layout.active[0].center - path_track.to_world(ground, (0.1, 0.2), contact_draw.LIFT)).length
+                 < 1e-6, "frame 15: the left heel, under its planted point on the ground")
+    checks.check(not contact_draw.contact_layout(rig, 25).active, "frame 25: no foot planted")
+    # A segment regenerated keeps the contacts outside its frames
+    planting.record_contacts(rig, planting.Planted(points={"R": {35: ("toe", (0.0, 0.0, 0.0))}}), 30, 40)
+    recorded = planting.recorded_contacts(state)
+    checks.check(len(recorded["L"]) == 14 and recorded["R"] == {35: ("toe", (0.0, 0.0, 0.0))},
+                 "recorded again on frames 30-40 only")
+    state.show_contacts = False
+    checks.check(contact_draw.shown_character(bpy.context) is None, "Foot Contacts off: not drawn")
+    state.show_contacts = True
+    checks.check(contact_draw.shown_character(bpy.context) == rig, "Foot Contacts on: drawn")
+
+    # 8. Clear Generated Keys forgets the generated path and the contacts
     checks.check(bpy.ops.interpose.clear_generated_keys('EXEC_DEFAULT') == {'FINISHED'}, "generated keys cleared")
     checks.check(not path_track.generated_path(state), "the generated path is gone")
+    checks.check(not planting.recorded_contacts(state), "the contacts are gone")
 
-    # 8. A backend that doesn't follow paths ignores them, and says so (one prompt again: no segments)
+    # 9. A backend that doesn't follow paths ignores them, and says so (one prompt again: no segments)
     segment_track.write_track(state, [])
     backend = active_backend(bpy.context)
     original = type(backend).capabilities

@@ -1123,6 +1123,9 @@ class GenerationTask:
                 self.planted.append(planted)
                 if planted.note not in self.notes:
                     self.notes.append(planted.note)
+                planting.record_contacts(rig, planted, chunk.write_start, chunk.write_end)
+            else:
+                planting.record_contacts(rig, None, chunk.write_start, chunk.write_end)
                 self.timings["planting"] = self.timings.get("planting", 0.0) + time.perf_counter() - begin
             if self.ground_map is not None:
                 # The generated root's path, shown with the character's path
