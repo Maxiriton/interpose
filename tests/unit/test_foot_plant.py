@@ -1,0 +1,350 @@
+"""Feet planted on the rig (core/retarget/foot_plant.py) on synthetic legs. No Blender."""
+import os
+import sys
+import unittest
+
+import numpy as np
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+from core import quat  # noqa: E402
+from core.retarget import foot_plant as fp  # noqa: E402
+
+FPS = 30.0
+DOWN = (0.0, 0.0, -1.0)
+
+
+def pointing(direction):
+    """A rest orientation whose Y axis (a Blender bone's direction) points along `direction`"""
+    return tuple(fp.rotation_between((0.0, 1.0, 0.0), direction))
+
+
+def rig_legs(thigh=0.42, shin=0.40, ankle_height=0.08, scale=0.8, toes=True):
+    """Rig legs: hips' read bone at 0.9 m, thighs 10 cm to each side, legs straight down, feet forward (-Y). The
+    model's hips are at 1.0 m (scale: rig size / model size)."""
+    legs = []
+    for side, x in (("L", 0.1), ("R", -0.1)):
+        down = pointing(DOWN)
+        forward = pointing((0.0, -1.0, -0.3))
+        prefix = "Left" if side == "L" else "Right"
+        hip_z = ankle_height + shin + thigh
+        legs.append(fp.Leg(
+            side=side,
+            thigh=fp.Bone(f"{prefix}Leg", fp.ROLL, down, down),
+            shin=fp.Bone(f"{prefix}Shin", fp.ROLL, down, down),
+            foot=fp.Bone(f"{prefix}Foot", fp.REST_OFFSET, forward, forward),
+            hip=(x, 0.0, hip_z - 0.9),
+            knee=(0.0, thigh, 0.0),
+            ankle=(0.0, shin, 0.0),
+            ball=(0.0, 0.13, 0.0) if toes else None,
+            ankle_rest=(x, 0.0, ankle_height),
+            ball_rest=(x, -0.13 / np.sqrt(1.09), ankle_height - 0.039 / np.sqrt(1.09)) if toes else None,
+            heel=f"{prefix}Foot", toe=f"{prefix}ToeBase" if toes else None))
+    hips = fp.Bone("Hips", fp.REST_OFFSET, (1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+    return fp.RigLegs(hips, (0.0, 0.0, 0.9), (0.0, 0.0, 1.0), scale, legs)
+
+
+def turn_x(angles):
+    """Rotations (T, 4) around X"""
+    angles = np.asarray(angles, dtype=np.float64)
+    return fp.axis_angle(np.broadcast_to((1.0, 0.0, 0.0), angles.shape + (3,)), angles)
+
+
+def walk(count=60, speed=1.6):
+    """A sliding walk: the model's hips go forward (-Y) steadily, its thighs swing, knees and feet don't turn. The rig's
+    feet slide while its legs are back on the ground. Returns (rotations, hips positions)."""
+    t = np.arange(count) / FPS
+    swing = 0.35 * np.sin(2.0 * np.pi * t)
+    identity = np.tile((1.0, 0.0, 0.0, 0.0), (count, 1))
+    rotations = {"Hips": identity}
+    for prefix, sign in (("Left", 1.0), ("Right", -1.0)):
+        rotations[f"{prefix}Leg"] = turn_x(sign * swing)
+        rotations[f"{prefix}Shin"] = turn_x(sign * swing)
+        rotations[f"{prefix}Foot"] = identity
+    hips = np.stack((np.zeros(count), -speed * t, np.full(count, 1.0)), axis=-1)
+    return rotations, hips
+
+
+def no_heights(count):
+    """The model's feet planted at their rest height, wherever the rig's go"""
+    return {side: {"heel": np.zeros((count, 3)), "toe": np.zeros((count, 3)), "heel_rest": 0.0, "toe_rest": 0.0}
+            for side in "LR"}
+
+
+def contacts_from(rig, rotations, hips, count):
+    """Each foot down while it goes back from the hips about as fast as they go forward (it slides a little), heels
+    only"""
+    points = rig.predict(rotations, hips)
+    contacts = {}
+    for side in "LR":
+        back = np.gradient(points[side]["ankle"][:, 1] - points["hips"][:, 1]) * FPS
+        heel = back > 1.0
+        contacts[side] = (heel, np.zeros(count, dtype=bool))
+    return contacts
+
+
+def applied(rotations, hips, result, scale):
+    new = dict(rotations)
+    new.update(result.rotations)
+    lowered = hips.copy()
+    lowered[:, 2] -= result.root_drop
+    return new, lowered
+
+
+class TestHelpers(unittest.TestCase):
+    def test_rotation_between(self):
+        for a, b in (((1, 0, 0), (0, 1, 0)), ((0, 0, 1), (0, 0, -1)), ((1, 2, 3), (1, 2, 3)), ((0, 1, 0), (0, -1, 0))):
+            q = fp.rotation_between(a, b)
+            np.testing.assert_allclose(quat.rotate(q, fp._unit(a)), fp._unit(b), atol=1e-9)
+
+    def test_predict_rest(self):
+        """Model at rest: the rig's bones where its rest puts them"""
+        rig = rig_legs()
+        identity = np.tile((1.0, 0.0, 0.0, 0.0), (1, 1))
+        rotations = {name: identity for name in rig.joints}
+        points = rig.predict(rotations, [(0.0, 0.0, 1.0)])
+        np.testing.assert_allclose(points["hips"][0], (0.0, 0.0, 0.9), atol=1e-9)
+        for leg in rig.legs:
+            np.testing.assert_allclose(points[leg.side]["ankle"][0], leg.ankle_rest, atol=1e-9)
+            np.testing.assert_allclose(points[leg.side]["ball"][0], leg.ball_rest, atol=1e-9)
+
+    def test_roll_takes_direction(self):
+        """ROLL: the read bone points where the model's joint points, whatever their rests"""
+        bone = fp.Bone("a", fp.ROLL, pointing((0.0, 0.2, -1.0)), pointing(DOWN), roll=0.3)
+        turn = turn_x([0.4])
+        y = quat.rotate(bone.orientation(turn), (0.0, 1.0, 0.0))
+        np.testing.assert_allclose(y[0], quat.rotate(turn, fp._unit((0.0, 0.2, -1.0)))[0], atol=1e-9)
+
+    def test_contacts(self):
+        positions = np.zeros((20, 3))
+        positions[:5, 1] = np.arange(5) * 0.1        # moving
+        positions[5:15, 1] = 0.4                       # still
+        positions[15:, 1] = 0.4 + np.arange(1, 6) * 0.1
+        positions[10, 2] = 0.2                         # one frame lifted
+        contacts = fp.infer_contacts(positions, 0.0, FPS)
+        self.assertFalse(contacts[:4].any())
+        self.assertTrue(contacts[5:10].all() and contacts[11:15].all())
+        self.assertFalse(contacts[10])
+        cleaned = fp.clean_contacts(contacts, min_frames=2)
+        self.assertTrue(cleaned[5:15].all())
+        self.assertFalse(fp.clean_contacts([False, True, False, False]).any())
+
+    def test_two_bone(self):
+        thigh, shin = np.array((0.0, 0.0, -0.42)), np.array((0.0, 0.05, -0.40))
+        hip, target = np.zeros(3), np.array((0.1, -0.2, -0.6))
+        a, b, miss = fp._two_bone(thigh, shin, hip, target, np.array((1.0, 0.0, 0.0)), 0.8)
+        end = hip + quat.rotate(a, thigh) + quat.rotate(b, shin)
+        np.testing.assert_allclose(end, target, atol=1e-9)
+        self.assertEqual(miss, 0.0)
+        # Straight leg shortened: it bends, the knee forward (-Y)
+        a, b, miss = fp._two_bone(np.array((0.0, 0.0, -0.42)), np.array((0.0, 0.0, -0.40)), hip,
+                                  np.array((0.0, 0.0, -0.7)), np.cross((0.0, 0.0, -0.42), (0.0, 1.0, 0.0)), 0.8)
+        knee = quat.rotate(a, (0.0, 0.0, -0.42))
+        self.assertLess(knee[1], -0.05)
+        np.testing.assert_allclose(knee + quat.rotate(b, (0.0, 0.0, -0.40)), (0.0, 0.0, -0.7), atol=1e-9)
+
+
+class TestPlant(unittest.TestCase):
+    def setUp(self):
+        self.rig = rig_legs()
+        self.count = 60
+        self.rotations, self.hips = walk(self.count)
+        self.contacts = contacts_from(self.rig, self.rotations, self.hips, self.count)
+
+    def plant(self, fixed=None, heights=None, contacts=None):
+        fixed = np.zeros(self.count, dtype=bool) if fixed is None else fixed
+        return fp.plant(self.rig, self.rotations, self.hips, FPS, contacts or self.contacts, fixed,
+                        heights or no_heights(self.count))
+
+    def slides(self, rotations, hips, side):
+        """The ankle's largest step during the contacts (m)"""
+        ankle = self.rig.predict(rotations, hips)[side]["ankle"]
+        heel = fp.clean_contacts(self.contacts[side][0])
+        steps = [np.linalg.norm(ankle[f] - ankle[f - 1]) for f in range(1, self.count) if heel[f] and heel[f - 1]]
+        return max(steps)
+
+    def test_planted(self):
+        before = max(self.slides(self.rotations, self.hips, side) for side in "LR")
+        self.assertGreater(before, 0.01)  # the synthetic walk slides
+        result = self.plant()
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        after = max(self.slides(rotations, hips, side) for side in "LR")
+        self.assertLess(after, 1e-6)
+        self.assertLess(result.missed, 1e-9)
+        # Planted on the ground: the ankle at its rest height (the model's heel at its own)
+        points = self.rig.predict(rotations, hips)
+        for leg in self.rig.legs:
+            down = fp.clean_contacts(self.contacts[leg.side][0])
+            np.testing.assert_allclose(points[leg.side]["ankle"][down, 2], leg.ankle_rest[2], atol=1e-9)
+        # The feet's orientations and the other joints don't change; the hips only go down
+        for name in ("LeftFoot", "RightFoot", "Hips"):
+            self.assertNotIn(name, result.rotations)
+        self.assertTrue((result.root_drop >= 0.0).all())
+
+    def test_smooth(self):
+        """No jump where the corrections start and stop"""
+        result = self.plant()
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        before = self.rig.predict(self.rotations, self.hips)
+        after = self.rig.predict(rotations, hips)
+        for side in "LR":
+            steps_before = np.linalg.norm(np.diff(before[side]["ankle"], axis=0), axis=-1)
+            steps_after = np.linalg.norm(np.diff(after[side]["ankle"], axis=0), axis=-1)
+            self.assertLess(steps_after.max(), steps_before.max() * 2.0)
+
+    def test_fixed_frames(self):
+        """Fixed frames don't change; a contact through one is planted where the rig's foot is there"""
+        fixed = np.zeros(self.count, dtype=bool)
+        heel = fp.clean_contacts(self.contacts["L"][0])
+        stance = next(run for run in fp._runs(heel) if run[0] > 0 and run[1] < self.count)
+        key = (stance[0] + stance[1]) // 2
+        fixed[[0, key, self.count - 1]] = True
+        result = self.plant(fixed)
+        for name, rotations in result.rotations.items():
+            for frame in np.flatnonzero(fixed):
+                dot = abs(np.dot(rotations[frame], self.rotations[name][frame]))
+                self.assertAlmostEqual(dot, 1.0, places=9)
+        self.assertEqual(result.root_drop[fixed].max(), 0.0)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        before = self.rig.predict(self.rotations, self.hips)["L"]["ankle"]
+        after = self.rig.predict(rotations, hips)["L"]["ankle"]
+        # Within a millimetre: next to the fixed frame the hips can't go down (they don't there), the leg reaches
+        # a little short
+        for frame in range(stance[0], stance[1]):
+            np.testing.assert_allclose(after[frame], before[key], atol=1e-3)
+
+    def test_hips_lowered(self):
+        """A rig whose legs are too short for where its feet must be: the hips go down, smoothly"""
+        self.rig = rig_legs(thigh=0.36, shin=0.36, scale=1.0)
+        self.contacts = contacts_from(self.rig, self.rotations, self.hips, self.count)
+        result = self.plant()
+        self.assertGreater(result.hips_drop, 0.01)
+        self.assertLess(result.missed, 1e-6)
+        steps = np.abs(np.diff(result.root_drop))
+        self.assertLess(steps.max(), result.hips_drop * 0.5)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        after = max(self.slides(rotations, hips, side) for side in "LR")
+        self.assertLess(after, 1e-6)
+
+    def test_floor(self):
+        """A foot sinking below its rest height is raised to it, also out of the contacts"""
+        self.hips[:, 2] -= 0.1  # the model crouches a little: the rig's hips go down 8 cm, its legs don't bend
+        no_contact = {side: (np.zeros(self.count, dtype=bool), None) for side in "LR"}
+        result = self.plant(contacts=no_contact)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        points = self.rig.predict(rotations, hips)
+        for leg in self.rig.legs:
+            self.assertGreater(points[leg.side]["ankle"][:, 2].min(), leg.ankle_rest[2] - 1e-6)
+            self.assertGreater(points[leg.side]["ball"][:, 2].min(), leg.ball_rest[2] - 1e-6)
+        # Unless the model's own feet go lower than at rest: as much lower, scaled
+        heights = no_heights(self.count)
+        for side in "LR":
+            heights[side]["heel"][:, 2] = heights[side]["toe"][:, 2] = -0.05
+        result = self.plant(contacts=no_contact, heights=heights)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        points = self.rig.predict(rotations, hips)
+        for leg in self.rig.legs:
+            self.assertGreater(points[leg.side]["ankle"][:, 2].min(), leg.ankle_rest[2] - 0.04 - 1e-6)
+            self.assertLess(points[leg.side]["ankle"][:, 2].min(), leg.ankle_rest[2] - 0.01)
+
+    def test_toes(self):
+        """Toes down, heel up: the ball of the foot is planted, the ankle where the foot puts it"""
+        count = self.count
+        heel = np.zeros(count, dtype=bool)
+        toe = np.zeros(count, dtype=bool)
+        heel[10:20] = True
+        toe[15:25] = True
+        foot = self.rotations["LeftFoot"].copy()
+        # The heel rises from frame 20: the foot pitches down
+        foot[20:30] = turn_x(np.linspace(0.05, 0.5, 10))
+        self.rotations["LeftFoot"] = foot
+        contacts = dict(self.contacts)
+        contacts["L"] = (heel, toe)
+        result = self.plant(contacts=contacts)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        points = self.rig.predict(rotations, hips)["L"]
+        for frame in range(11, 20):
+            np.testing.assert_allclose(points["ankle"][frame], points["ankle"][10], atol=1e-6)
+        for frame in range(21, 25):
+            np.testing.assert_allclose(points["ball"][frame], points["ball"][20], atol=1e-6)
+
+    def test_follows_model_slide(self):
+        """A model foot sliding slowly during its contact (towards a key pose): the rig's slides the same, scaled,
+        rather than pinned"""
+        heights = no_heights(self.count)
+        slide = np.zeros((self.count, 3))
+        slide[:, 0] = np.arange(self.count) * 0.002  # 2 mm per frame sideways
+        for side in "LR":
+            heights[side]["heel"] = slide.copy()
+        result = self.plant(heights=heights)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        ankle = self.rig.predict(rotations, hips)["L"]["ankle"]
+        heel = fp.clean_contacts(self.contacts["L"][0])
+        for frame in range(1, self.count):
+            if heel[frame] and heel[frame - 1]:
+                np.testing.assert_allclose(ankle[frame] - ankle[frame - 1], (0.002 * self.rig.scale, 0.0, 0.0),
+                                           atol=1e-6)
+
+    def test_not_straightened(self):
+        """A leg isn't made straighter than STRAIGHTEST (or the model's, if straighter): the hips go down instead"""
+        self.rig = rig_legs(thigh=0.36, shin=0.36, scale=1.0)
+        self.contacts = contacts_from(self.rig, self.rotations, self.hips, self.count)
+        result = self.plant()
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        before = self.rig.predict(self.rotations, self.hips)
+        after = self.rig.predict(rotations, hips)
+        for side in "LR":
+            length = 0.72
+            was = np.linalg.norm(before[side]["ankle"] - before[side]["hip"], axis=-1) / length
+            now = np.linalg.norm(after[side]["ankle"] - after[side]["hip"], axis=-1) / length
+            self.assertTrue((now <= np.maximum(was, fp.STRAIGHTEST) + 1e-9).all())
+
+    def test_toe_tip(self):
+        """The toe tip stays above the ground too: a foot pointing down raises the ankle"""
+        for leg in self.rig.legs:
+            leg.toes = fp.Bone(f"{'Left' if leg.side == 'L' else 'Right'}ToeBase", fp.REST_OFFSET,
+                               pointing((0.0, -1.0, 0.0)), pointing((0.0, -1.0, 0.0)))
+            leg.tip = (0.0, 0.06, 0.0)
+            leg.tip_rest = tuple(np.array(leg.ball_rest) + (0.0, -0.06, 0.0))
+        count = self.count
+        for prefix in ("Left", "Right"):
+            self.rotations[f"{prefix}ToeBase"] = turn_x(np.full(count, -0.8))  # toes pointing down
+        no_contact = {side: (np.zeros(count, dtype=bool), None) for side in "LR"}
+        result = self.plant(contacts=no_contact)
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        points = self.rig.predict(rotations, hips)
+        for leg in self.rig.legs:
+            self.assertGreater(points[leg.side]["tip"][:, 2].min(), leg.tip_rest[2] - 1e-6)
+
+    def test_planted_points(self):
+        """Where the feet are planted, for the overlay: the ankle while the heel is down, None in the air"""
+        result = self.plant()
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        points = fp.planted_points(self.rig, rotations, hips, self.contacts)
+        heel = fp.clean_contacts(self.contacts["L"][0])
+        ankle = self.rig.predict(rotations, hips)["L"]["ankle"]
+        for frame, entry in enumerate(points["L"]):
+            if heel[frame]:
+                self.assertEqual(entry[0], "heel")
+                np.testing.assert_allclose(entry[1], ankle[frame])
+            else:
+                self.assertIsNone(entry)
+
+    def test_no_toes(self):
+        self.rig = rig_legs(toes=False)
+        result = self.plant()
+        rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
+        self.assertLess(max(self.slides(rotations, hips, side) for side in "LR"), 1e-6)
+
+    def test_model_positions(self):
+        names, parents = ["Hips", "Leg", "Shin"], [-1, 0, 1]
+        rest = np.array(((0.0, 0.0, 1.0), (0.1, 0.0, 1.0), (0.1, 0.0, 0.5)))
+        rotations = {"Hips": np.tile((1.0, 0.0, 0.0, 0.0), (1, 1)), "Leg": turn_x([np.pi / 2])}
+        positions = fp.model_positions(names, parents, rest, rotations, [(0.0, 0.0, 1.0)])
+        np.testing.assert_allclose(positions[0, 2], (0.1, 0.5, 1.0), atol=1e-9)
+
+
+if __name__ == "__main__":
+    unittest.main()

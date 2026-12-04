@@ -77,10 +77,16 @@ def loads(line):
     return message
 
 
-def frames_message(request_id, start_frame, fps, rotations, root_positions):
-    """A "frames" message. rotations: (frames, joints, 4), root_positions: (frames, 3)."""
-    return {"type": "frames", "id": request_id, "start_frame": int(start_frame), "fps": float(fps),
-            "rotations": encode_array(rotations), "root_positions": encode_array(root_positions)}
+def frames_message(request_id, start_frame, fps, rotations, root_positions, contacts=None):
+    """A "frames" message. rotations: (frames, joints, 4), root_positions: (frames, 3). contacts: optional (joint
+    names, (frames, joints) bools): where the model has those joints (its feet and toes) on the ground."""
+    message = {"type": "frames", "id": request_id, "start_frame": int(start_frame), "fps": float(fps),
+               "rotations": encode_array(rotations), "root_positions": encode_array(root_positions)}
+    if contacts is not None:
+        names, values = contacts
+        message["contact_joints"] = [str(name) for name in names]
+        message["contacts"] = encode_array(np.asarray(values, dtype=np.float32))
+    return message
 
 
 def motion_from_frames(messages, joint_names):
@@ -92,6 +98,11 @@ def motion_from_frames(messages, joint_names):
     fps = chunks[0]["fps"]
     poses = []
     expected = chunks[0]["start_frame"]
+    # The contacts, when every chunk has them for the same joints
+    contact_joints = chunks[0].get("contact_joints")
+    if any(chunk.get("contact_joints") != contact_joints or "contacts" not in chunk for chunk in chunks):
+        contact_joints = None
+    contacts = {name: [] for name in contact_joints} if contact_joints else None
     for chunk in chunks:
         if chunk["start_frame"] != expected:
             raise ValueError(f"The backend's frames are not contiguous (frame {chunk['start_frame']}, "
@@ -103,8 +114,14 @@ def motion_from_frames(messages, joint_names):
                              f"rotations {list(rotations.shape)}, root positions {list(positions.shape)}.")
         for q, p in zip(rotations.tolist(), positions.tolist()):
             poses.append(Pose(dict(zip(joint_names, map(tuple, q))), tuple(p)))
+        if contacts is not None:
+            values = decode_array(chunk["contacts"])
+            if values.shape != (len(rotations), len(contact_joints)):
+                raise ValueError(f"The backend's contacts don't match its frames: {list(values.shape)}.")
+            for index, name in enumerate(contact_joints):
+                contacts[name] += (values[:, index] > 0.5).tolist()
         expected += len(rotations)
-    return Motion(fps=fps, start_frame=chunks[0]["start_frame"], poses=poses)
+    return Motion(fps=fps, start_frame=chunks[0]["start_frame"], poses=poses, contacts=contacts)
 
 
 class Cancelled(Exception):
@@ -131,8 +148,9 @@ class WorkerContext:
         self.check_cancelled()
         self._loop.send({"type": "progress", "id": self.id, "fraction": float(fraction), "message": message})
 
-    def send_frames(self, start_frame, fps, rotations, root_positions):
-        self._loop.send(frames_message(self.id, start_frame, fps, rotations, root_positions))
+    def send_frames(self, start_frame, fps, rotations, root_positions, contacts=None):
+        """contacts: optional (joint names, (frames, joints) bools), see frames_message"""
+        self._loop.send(frames_message(self.id, start_frame, fps, rotations, root_positions, contacts))
 
 
 class WorkerLoop:

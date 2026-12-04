@@ -208,6 +208,10 @@ def main():
     checks.check(ok and task.result is not None, f"Generate In-betweens ({time.perf_counter() - start:.1f} s)")
     for note in getattr(task, "notes", []):
         print(f"FINDING note: {note}")
+    # The interpolation backend gives no foot contacts: nothing planted, the motion as it is
+    planted = task.planted[-1] if task.planted else None
+    checks.check(planted is not None and not planted.planted,
+                 f"no foot contacts, no planting: {planted.note if planted else 'no planting'}")
     after = read_points(rig, rig_profile, KEY_FRAMES)
     worst = max((after[f][n] - p).length for f in KEY_FRAMES for n, p in before[f].items()) * 100
     print(f"FINDING key poses moved at most {worst:.2f} cm")
@@ -250,6 +254,9 @@ def main():
         walked = ((rig.matrix_world @ rig.pose.bones[hips].head) - origin) * Vector((1.0, 1.0, 0.0))
         print(f"FINDING Kimodo: walked {walked.length:.2f} m in 2 s")
         checks.check(walked.length > 0.5, "Kimodo: the character walks")
+        # Its feet planted on Kimodo's contacts, whatever the rig's proportions
+        # (no contact on the SMPL skeleton, whose root motion doesn't follow: the rig check says so)
+        bootstrap.check_feet(checks, rig, task, "Kimodo", require_contacts=False)
         # The feet turn from their rest pose like the model's (on tiptoe when a flat foot control was given the
         # direction of a sloping foot)
         from interpose.backends.kimodo.joints import JOINT_MAP

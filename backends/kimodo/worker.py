@@ -151,7 +151,14 @@ class KimodoHandler:
         root_index = layout.index(layout.root)
         rotations, positions = convert.output_to_blender(
             output["global_rot_mats"][0], output["posed_joints"][0][:, root_index], canonical, request, timing)
-        context.send_frames(request.start_frame, request.fps, rotations, positions)
+        # Kimodo's foot contacts (the ones its post-processing plants): the add-on plants the rig's feet on them
+        contacts = None
+        if output.get("foot_contacts") is not None:
+            foot_contacts = output["foot_contacts"]
+            foot_contacts = foot_contacts[0] if foot_contacts.ndim == 3 else foot_contacts
+            contacts = (convert.contact_joints(joints.JOINT_MAP),
+                        convert.contacts_to_blender(foot_contacts, convert.request_times(request, timing)))
+        context.send_frames(request.start_frame, request.fps, rotations, positions, contacts)
         print(f"Generated {num_frames} model frames, heading {canonical.heading:.3f} rad", file=sys.stderr)
 
 

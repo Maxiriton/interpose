@@ -12,7 +12,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from . import generated_keys, path_track, segment_track
+from . import generated_keys, path_track, planting, segment_track
 from .backends import process, protocol, registry
 from .core import path as core_path
 from .core import profile as core_profile
@@ -439,7 +439,7 @@ def request_root_path(mapping, waypoints, poses, start, end, key_frames, dense=T
 
 def build_request(context, rig, model, backend, rig_profile, start, end, key_frames, prompt="", seed=None,
                   keyed=None, segments=None, context_before=None, context_after=None, read_in_ik=None,
-                  waypoints=None, dense=True, path_lead=None):
+                  waypoints=None, dense=True, path_lead=None, measured=None, measured_bones=()):
     """Snap the model to the rig on each key frame, and on the start frame (the request's origin), and read
     its poses. keyed: {frame: ids of the roles keyed there}, for a backend taking partial poses (None: every
     key pose is whole). segments: prompt segments (core) covering start to end, for a backend generating them in
@@ -449,7 +449,9 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
     controls are snapped to it, but an FK control that is an IK control too keeps the user's IK value: CloudRig's
     FK toe with a foot roll). waypoints: the character's path (core.path.Waypoint, ground frame), for a backend
     following one (dense: the path on every frame, else the waypoints alone). path_lead: (first frame, key frames)
-    of the track before the range, read too for the path (request_root_path). Returns (GenerationRequest,
+    of the track before the range, read too for the path (request_root_path). measured: a dict filled with
+    {frame: {bone: world position}} of the rig's measured_bones on each frame read (planting.measure). Returns
+    (GenerationRequest,
     translation scale rig -> model, retargeting errors, core.path.GroundMap or None)."""
     scene, view_layer = context.scene, context.view_layer
     skeleton = armature_skeleton(model)
@@ -481,6 +483,8 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
             scene.frame_set(frame)
             retargeter.snap_pose(view_layer)
             poses[frame] = read_pose(model, skeleton.names, skeleton.root, world=False)
+            if measured is not None:
+                measured[frame] = planting.measure(rig, measured_bones)
             if switched:
                 _set_switches(rig, switched, ik=False)
                 switched = []
@@ -846,6 +850,8 @@ class GenerationTask:
         self.request = None  # the GenerationRequest sent
         self.ground_map = None  # core.path.GroundMap of the last request (the paths shown in the viewport)
         self.frame_messages = 0  # "frames" messages the backend sent for the last request
+        self.measured = {}  # {frame: {bone: world position}} the rig's legs on the frames read (planting)
+        self.planted = []  # planting.Planted of each request: the feet planted on the rig
         self.partial = False
         self.cancel_requested = False
         # The rig was changed before the backend answered (FK snap...): a cancelled generation keeps it
@@ -1016,10 +1022,12 @@ class GenerationTask:
         keyed = keyed_roles(rig, self.rig_profile, key_frames) if self.partial else None
         state = rig.interpose
         waypoints = path_track.read_waypoints(state)
+        self.measured = {}
         request, self.translation_scale, errors, self.ground_map = build_request(
             context, rig, model, self.backend, self.rig_profile, chunk.request_start, chunk.write_end, key_frames,
             chunk.prompt, chunk.seed, keyed, chunk.segments, chunk.context_before, chunk.context_after,
-            self.read_in_ik, waypoints, state.path_mode == 'PATH', self._path_lead(chunk))
+            self.read_in_ik, waypoints, state.path_mode == 'PATH', self._path_lead(chunk),
+            self.measured if state.plant_feet else None, planting.measured_bones(self.rig_profile))
         self.request = request
         in_range = [p for p in waypoints if chunk.request_start < p.frame <= chunk.write_end]
         if in_range and not self.backend.capabilities.root_path:
@@ -1045,6 +1053,27 @@ class GenerationTask:
         if chunk.request_start <= first:
             return None
         return first, [f for f in self.track_key_frames if first <= f < chunk.request_start]
+
+    def _known_poses(self, chunk):
+        """(fixed, read) for planting.plant_motion: {frame: Pose} of the frames that must not change, and of every
+        frame read on the rig, from the request sent"""
+        request = self.request
+        read = dict(request.key_poses)
+        read[request.start_frame] = request.origin
+        fixed = {}
+        legs = {self.backend.joint_map[role] for role in planting.ROLES + ("toes.L", "toes.R")
+                if role in self.backend.joint_map}
+        for frame, pose in request.key_poses.items():
+            # A partial key pose leaving the legs and the hips free doesn't fix them
+            if pose.constrained_joints is None or legs & set(pose.constrained_joints):
+                fixed[frame] = pose
+        if request.start_frame < chunk.write_start:
+            fixed[request.start_frame] = request.origin
+        for around in (request.context_before, request.context_after):
+            if around is not None:
+                for frame, pose in zip(around.frames, around.poses):
+                    read[frame] = fixed[frame] = pose
+        return fixed, read
 
     def _check_job(self):
         if self.job.state == process.FAILED:
@@ -1086,6 +1115,18 @@ class GenerationTask:
             self.frame_messages = len(self.job.frames)
             self.worker.forget(self.job)
             chunk = self.chunks[self.chunk_index]
+            if rig.interpose.plant_feet:
+                begin = time.perf_counter()
+                planted = planting.plant_motion(motion, rig, model, self.rig_profile, self.backend,
+                                                self.translation_scale, (chunk.write_start, chunk.write_end),
+                                                self._known_poses(chunk), self.measured)
+                self.planted.append(planted)
+                if planted.note not in self.notes:
+                    self.notes.append(planted.note)
+                planting.record_contacts(rig, planted, chunk.write_start, chunk.write_end)
+            else:
+                planting.record_contacts(rig, None, chunk.write_start, chunk.write_end)
+                self.timings["planting"] = self.timings.get("planting", 0.0) + time.perf_counter() - begin
             if self.ground_map is not None:
                 # The generated root's path, shown with the character's path
                 frames = [f for f in range(chunk.write_start, chunk.write_end + 1)

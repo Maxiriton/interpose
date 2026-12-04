@@ -127,6 +127,14 @@ class INTERPOSE_CharacterState(PropertyGroup):
     show_path: BoolProperty(name="Show Path", default=True, update=path_track.update_redraw,
                             description="Draw the character's path in the 3D viewport, with its key poses and the "
                                         "path of the generated motion", override=OVERRIDABLE)
+    plant_feet: BoolProperty(name="Plant Feet", default=True,
+                             description="Keep the feet planted while they are on the ground, and never through it: "
+                                         "the legs bent and the hips lowered where the rig's proportions differ from "
+                                         "the model's", override=OVERRIDABLE)
+    show_contacts: BoolProperty(name="Foot Contacts", default=True, update=path_track.update_redraw,
+                                description="Draw where the feet are planted in the 3D viewport: a ring at each "
+                                            "footprint, brighter under the feet on the ground on the current frame",
+                                override=OVERRIDABLE)
     model_armature: PointerProperty(type=bpy.types.Object, name="Model Armature", poll=is_armature,
                                     description="The motion model's skeleton, built by the add-on for this character",
                                     override=OVERRIDABLE)

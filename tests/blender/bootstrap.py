@@ -210,6 +210,103 @@ def rig_keys(rig):
     return keys
 
 
+def feet_on_contacts(rig, task, frames=None):
+    """How the rig's feet stay on the ground during the contacts the last generation planted (task.planted):
+    {"slide": the largest slide the rig adds to the model's: the step of an ankle while its heel is down, or of a ball
+    of the foot while only its toes are, less the model's joint's step scaled to the rig (cm per frame; the model's
+    own foot slides a little, or more where it shuffles towards a key pose), "step": the largest step itself, "sink":
+    how far an ankle or a ball of the foot went below its rest height at most (cm), "steps": contact steps measured}.
+    frames: the frames to look at (default: those written)."""
+    profile = rig.data.interpose_profile.to_core()
+    planted = task.planted[-1]
+    scene = bpy.context.scene
+    if frames is None:
+        frames = range(task.start_frame, task.end_frame + 1)
+    frames = list(frames)
+    bones = {}
+    for side in ("L", "R"):
+        for role, key in (("foot", "heel"), ("toes", "toe")):
+            binding = profile.binding(f"{role}.{side}")
+            if binding is not None and binding.read_bone:
+                bones[(side, key)] = binding.read_bone
+    rest = {k: (rig.matrix_world @ rig.data.bones[name].head_local).z for k, name in bones.items()}
+    where = {k: [] for k in bones}
+    original = scene.frame_current
+    # In the model armature's space, where the model's joints are given
+    to_model = rig.interpose.model_armature.matrix_world.inverted()
+    for frame in frames:
+        scene.frame_set(frame)
+        for k, name in bones.items():
+            where[k].append(to_model @ rig.matrix_world @ rig.pose.bones[name].head)
+    scene.frame_set(original)
+    slide = sink = largest_step = 0.0
+    steps = 0
+    for (side, key), points in where.items():
+        sink = max(sink, max(rest[(side, key)] - (rig.interpose.model_armature.matrix_world @ p).z
+                             for p in points) * 100)
+        model = planted.model_feet.get(side, {}).get(key, {})
+        contacts = planted.contacts.get(side, {})
+        heel, toe = contacts.get("heel", {}), contacts.get("toe", {})
+        for i in range(1, len(frames)):
+            a, b = frames[i - 1], frames[i]
+            if key == "heel":
+                down = heel.get(a) and heel.get(b)
+            else:
+                down = toe.get(a) and toe.get(b) and not heel.get(a) and not heel.get(b)
+            if down:
+                steps += 1
+                step = points[i] - points[i - 1]
+                largest_step = max(largest_step, step.length * 100)
+                if a in model and b in model:
+                    step = step - (Vector(model[b]) - Vector(model[a]))
+                slide = max(slide, step.length * 100)
+    return {"slide": slide, "step": largest_step, "sink": sink, "steps": steps}
+
+
+def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, require_contacts=True):
+    """The feet planted by the last generation: they hold during the contacts (cm per frame) and don't go through
+    the ground (cm below their rest height). require_contacts: off, a motion the model gives no contact in is only
+    reported."""
+    planted = task.planted[-1] if task.planted else None
+    checks.check(planted is not None and planted.planted,
+                 f"{label}: {planted.note if planted is not None else 'no planting'}")
+    if planted is None or not planted.planted:
+        return None
+    feet = feet_on_contacts(rig, task, frames)
+    print(f"FINDING {label}: during {feet['steps']} contact steps the feet slide {feet['slide']:.3f} cm per frame at "
+          f"most more than the model's (they move {feet['step']:.3f} at most), {feet['sink']:.2f} cm below their rest "
+          f"height at most; prediction {planted.prediction * 100:.2f} cm from the rig")
+    if not feet["steps"] and not require_contacts:
+        print(f"FINDING {label}: the model gives no foot contact in this motion")
+        return feet
+    checks.check(feet["steps"] > 0, f"{label}: the feet have contacts")
+    checks.below(feet["slide"], slide, f"{label}: the feet stay planted, slide added to the model's (cm per frame)")
+    checks.below(feet["sink"], sink, f"{label}: the feet don't go through the ground (cm)")
+    # Drawn in the viewport: on each contact frame, the bright ring under the planted heel or ball of the foot
+    from interpose import contact_draw, path_track
+    profile = rig.data.interpose_profile.to_core()
+    ground = path_track.ground_matrix(rig)
+    scene = bpy.context.scene
+    original = scene.frame_current
+    worst, shown = 0.0, 0
+    for frame in range(task.start_frame, task.end_frame + 1, 3):
+        layout = contact_draw.contact_layout(rig, frame)
+        if not layout.active:
+            continue
+        scene.frame_set(frame)
+        for contact in layout.active:
+            role = "foot" if contact.kind == "heel" else "toes"
+            bone = profile.binding(f"{role}.{contact.side}").read_bone
+            foot = ground.inverted() @ (rig.matrix_world @ rig.pose.bones[bone].head)
+            center = ground.inverted() @ contact.center
+            worst = max(worst, (foot.xy - center.xy).length * 100)
+            shown += 1
+    scene.frame_set(original)
+    checks.check(shown > 0, f"{label}: contacts drawn under the feet ({shown} on every third frame)")
+    checks.below(worst, 0.5, f"{label}: the contacts drawn under the planted points (cm)")
+    return feet
+
+
 def check_rig_model(checks, rig, label, expect_model=True):
     """Generate In-betweens with the rig model, then again from the same file through Blender's evaluation (the
     writers' old way): the keys must be the same. The file is saved to a temporary copy and opened again (a

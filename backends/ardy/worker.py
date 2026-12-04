@@ -136,6 +136,7 @@ class ArdyHandler:
         context.check_cancelled()
 
         stream = convert.FrameStream(canonical, request, timing)
+        contact_names = convert.contact_joints(checkpoint.joint_map)
         generator = WindowGenerator(self.model, checkpoint, constraints, self.postprocess, layout)
         segment = 0
         total = timing.count
@@ -148,12 +149,14 @@ class ArdyHandler:
                              messages.in_segment(messages.GENERATING, segment, len(ends)))
             stop = min(ends[segment], total)
             with torch.no_grad():
-                rotations, roots = generator.next_window(features[segment], stop)
+                rotations, roots, foot_contacts = generator.next_window(features[segment], stop)
             context.check_cancelled()
-            stream.add(rotations, roots)
+            stream.add(rotations, roots, foot_contacts)
             chunk = stream.ready(final=generator.frames >= total)
             if chunk is not None:
-                context.send_frames(chunk[0], request.fps, chunk[1], chunk[2])
+                # ARDY's foot contacts (the ones its post-processing plants): the add-on plants the rig's feet on them
+                contacts = (contact_names, chunk[3]) if chunk[3] is not None else None
+                context.send_frames(chunk[0], request.fps, chunk[1], chunk[2], contacts)
         print(f"Generated {total} model frames in {generator.windows} windows, heading {canonical.heading:.3f} rad",
               file=sys.stderr)
 
@@ -186,7 +189,8 @@ class WindowGenerator:
 
     def next_window(self, text, stop):
         """Generate the next window and keep its frames up to the model frame `stop` (excluded). Returns the kept
-        frames' global rotations (n, joints, 3, 3) and root positions (n, 3) as numpy arrays, canonical frame."""
+        frames' global rotations (n, joints, 3, 3), root positions (n, 3) and foot contacts (n, 4) or None, as numpy
+        arrays, canonical frame."""
         import torch
         model = self.model
         rep = model.motion_rep
@@ -228,6 +232,8 @@ class WindowGenerator:
         output = rep.inverse(unnormalized, is_normalized=False)
         local = output["local_rot_mats"][:, new]
         roots = output["root_positions"][:, new]
+        foot_contacts = output.get("foot_contacts")
+        foot_contacts = None if foot_contacts is None else foot_contacts[0, new].detach().float().cpu().numpy()
         if self.postprocess is not None:
             kept = self._window_constraints(start, start + keep, 0)
             corrected = self.postprocess(local, roots, output["foot_contacts"][:, new], rep.skeleton,
@@ -247,7 +253,7 @@ class WindowGenerator:
         self.motion = kept_samples if self.motion is None else torch.cat((self.motion, kept_samples), dim=1)
         self.frames += keep
         self.windows += 1
-        return self._globals(local, roots)
+        return self._globals(local, roots) + (foot_contacts,)
 
     def _globals(self, local, roots):
         """Global rotations of the output's skeleton (SOMA: 77 joints) and root positions, numpy, batch removed"""
