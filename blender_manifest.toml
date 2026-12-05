@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "interpose"
-version = "0.1.1"
+version = "0.2.0"
 name = "Interpose"
 tagline = "Generate the motion between your key poses with an AI model"
 maintainer = "Henri Hebeisen"
