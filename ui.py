@@ -18,7 +18,7 @@ class INTERPOSE_PT_RigProfilePanel(Panel):
     def draw(self, context):
         from . import rig_check
         from .core.roles import missing_required
-        from .profile_operators import detect_profile, last_check, source_label
+        from .profile_operators import detect_profile, source_label
         layout = self.layout
         obj = context.active_object
         if obj is None or obj.type != 'ARMATURE':
@@ -52,11 +52,7 @@ class INTERPOSE_PT_RigProfilePanel(Panel):
         row.operator("interpose.check_rig", icon='CHECKMARK')
         row.menu("INTERPOSE_MT_ProfileFiles", text="", icon='DOWNARROW_HLT')
 
-        problems = None
-        try:
-            problems = last_check(armature, profile.to_core()) if len(profile.roles) > 0 else None
-        except ValueError:
-            pass
+        problems = _last_problems(armature)
         by_subject = {}
         if problems is not None:
             box = layout.box()
@@ -83,6 +79,16 @@ class INTERPOSE_PT_RigProfilePanel(Panel):
             box.label(text=title)
             for role_id in role_ids:
                 _draw_role(box, obj, profile, role_id, bindings.get(role_id), missing, by_subject)
+
+
+def _last_problems(armature):
+    """The problems of the rig's last check, or None"""
+    from .profile_operators import last_check
+    profile = armature.interpose_profile
+    try:
+        return last_check(armature, profile.to_core()) if len(profile.roles) > 0 else None
+    except ValueError:
+        return None
 
 
 def _wrapped(layout, text, icon, width=44):
@@ -206,6 +212,55 @@ class INTERPOSE_PT_RigLimbsPanel(Panel):
         layout.operator("interpose.snap_fk_to_ik", icon='SNAP_ON')
 
 
+class INTERPOSE_PT_RigHandsPanel(Panel):
+    """The fingers' bones (all optional), and the hand controls: other controls whose keys pose the fingers too.
+    A model generating the fingers writes them; otherwise the add-on in-betweens the animator's finger keys"""
+    bl_label = "Hands"
+    bl_idname = "INTERPOSE_PT_RigHandsPanel"
+    bl_parent_id = "INTERPOSE_PT_RigProfilePanel"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Interpose'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return _profile_panel_poll(context)
+
+    def draw_header(self, context):
+        from .core.roles import is_finger_role
+        profile = context.active_object.data.interpose_profile
+        mapped = sum(1 for b in profile.roles if is_finger_role(b.role) and b.read_bone)
+        self.layout.label(text=f"({mapped})" if mapped else "")
+
+    def draw(self, context):
+        from .core.roles import FINGER_BONES, FINGERS, finger_role_id, is_finger_role
+        layout = self.layout
+        obj = context.active_object
+        profile = obj.data.interpose_profile
+        if not any(is_finger_role(b.role) and b.read_bone for b in profile.roles):
+            layout.label(text="No finger: the finger keys play as keyed", icon='INFO')
+        by_subject = {}
+        for problem in _last_problems(obj.data) or ():
+            by_subject.setdefault(problem.subject, problem)
+        bindings = {b.role: b for b in profile.roles}
+        for side, title in (("L", "Left Hand"), ("R", "Right Hand")):
+            box = layout.box()
+            box.label(text=title)
+            for finger in FINGERS:
+                for bone in FINGER_BONES[finger]:
+                    role_id = finger_role_id(finger, bone, side)
+                    _draw_role(box, obj, profile, role_id, bindings.get(role_id), set(), by_subject)
+            box.label(text="Hand controls (their keys pose the fingers too)")
+            for index, item in enumerate(profile.hand_controls):
+                if item.side != side:
+                    continue
+                row = box.row(align=True)
+                row.prop_search(item, "bone", obj.pose, "bones", text="")
+                row.operator("interpose.hand_control_remove", text="", icon='X').index = index
+            box.operator("interpose.hand_control_add", icon='ADD').side = side
+
+
 class INTERPOSE_PT_RigAdvancedPanel(Panel):
     """Per role: how the rest pose difference is compensated, and which bones carry the root motion"""
     bl_label = "Advanced"
@@ -316,6 +371,9 @@ class INTERPOSE_PT_GeneratePanel(Panel):
             if caps.prompt:
                 layout.operator("interpose.segment_add", icon='SEQ_STRIP_META')
         layout.prop(state, "plant_feet")
+        if not backend.capabilities.fingers:
+            # A model generating the fingers fades them into the finger keys instead
+            layout.prop(state, "fingers_follow_hands")
 
         task = generation.current_task
         if task is not None:
@@ -627,6 +685,7 @@ classes = (
     INTERPOSE_UL_Limbs,
     INTERPOSE_PT_RigProfilePanel,
     INTERPOSE_PT_RigLimbsPanel,
+    INTERPOSE_PT_RigHandsPanel,
     INTERPOSE_PT_RigAdvancedPanel,
     INTERPOSE_MT_ProfileFiles,
     INTERPOSE_PT_GeneratePanel,

@@ -55,6 +55,7 @@ class ArdyBackend(Backend):
     checkpoint_name = models.DEFAULT_MODEL
     capabilities = checkpoint_capabilities(models.checkpoint(models.DEFAULT_MODEL))
     joint_map = models.checkpoint(models.DEFAULT_MODEL).joint_map
+    rest_joint_map = models.checkpoint(models.DEFAULT_MODEL).rest_joint_map
     # Llama 3 8B in bfloat16 takes about a minute to load (quantized, a few seconds)
     load_timeout = 900.0
 
@@ -91,6 +92,7 @@ class ArdyBackend(Backend):
             backend.checkpoint_name = name
             backend.capabilities = checkpoint_capabilities(checkpoint)
             backend.joint_map = checkpoint.joint_map
+            backend.rest_joint_map = checkpoint.rest_joint_map
             ArdyBackend._configured[name] = backend
         return backend
 

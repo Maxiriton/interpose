@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .retarget.pairs import BonePair, OFFSET_MODES
-from .roles import get_role
+from .roles import PALM_KNUCKLES, SIDES, get_role, is_finger_role
 
 PROFILE_FORMAT = "interpose.rig_profile"
 LEGACY_PROFILE_FORMATS = ("retargetor.rig_profile",)  # written before the add-on was renamed
@@ -101,8 +101,12 @@ class LimbSnap:
 
 @dataclass
 class RigProfile:
+    """roles: the bones of each humanoid role. limbs: the IK/FK limbs. hand_controls: {side "L" / "R": controls}, the
+    controls posing a hand's fingers besides the finger roles' (Rigify's finger masters and palm, Auto-Rig Pro's fist):
+    like the finger controls, their keys don't make key poses, and the add-on in-betweens them with the fingers."""
     roles: list[RoleBinding] = field(default_factory=list)
     limbs: list[LimbSnap] = field(default_factory=list)
+    hand_controls: dict[str, list[str]] = field(default_factory=dict)
 
     def binding(self, role_id):
         """The RoleBinding of a role, or None."""
@@ -111,8 +115,23 @@ class RigProfile:
                 return binding
         return None
 
+    def finger_controls(self, side):
+        """The controls posing one hand's fingers: the finger roles' write controls, then the other hand controls"""
+        names = [b.write_bone for b in self.roles
+                 if b.write_bone and is_finger_role(b.role) and b.role.endswith(f".{side}")]
+        names += self.hand_controls.get(side, [])
+        return list(dict.fromkeys(names))
+
+    def body_controls(self):
+        """The controls whose keys make key poses: the body roles' write controls (not the fingers'), and the IK
+        controls of the limbs"""
+        names = [b.write_bone for b in self.roles if b.write_bone and not is_finger_role(b.role)]
+        names += [name for limb in self.limbs for name in limb.ik_controls]
+        hands = {name for side in SIDES for name in self.finger_controls(side)}
+        return [name for name in dict.fromkeys(names) if name not in hands]
+
     def to_dict(self):
-        return {
+        data = {
             "format": PROFILE_FORMAT,
             "version": PROFILE_VERSION,
             "roles": [
@@ -139,6 +158,11 @@ class RigProfile:
                 for limb in self.limbs
             ],
         }
+        hand_controls = {side: list(names) for side, names in self.hand_controls.items() if names}
+        if hand_controls:
+            # Only when there are some: a profile without them reads the same in versions before the fingers
+            data["hand_controls"] = hand_controls
+        return data
 
     @classmethod
     def from_dict(cls, data):
@@ -188,32 +212,58 @@ class RigProfile:
                 ik_controls=[str(name) for name in entry.get("ik_controls", [])],
                 ik_snap=ik_snap,
             ))
+
+        hands = data.get("hand_controls", {})
+        if not isinstance(hands, dict) or any(side not in SIDES for side in hands):
+            raise ValueError("The hand controls of a rig profile must be listed by side: {\"L\": [...], \"R\": [...]}.")
+        profile.hand_controls = {side: [str(name) for name in names] for side, names in hands.items() if names}
         return profile
 
 
-def compose(profile, joint_map, direction, backend=None):
+def _palm(profile, binding, joints, direction):
+    """BonePair.palm of a hand's ROLL pair: its knuckles on both skeletons (the rig's read bones), or None"""
+    role, _dot, side = binding.role.partition(".")
+    if role != "hand" or binding.offset_mode != "ROLL":
+        return None
+    rig, model = [], []
+    for knuckle in PALM_KNUCKLES:
+        found = profile.binding(f"{knuckle}.{side}")
+        joint = joints.get(f"{knuckle}.{side}")
+        if found is None or not found.read_bone or not joint:
+            return None
+        rig.append(found.read_bone)
+        model.append(joint)
+    return (tuple(rig), tuple(model)) if direction == TO_MODEL else (tuple(model), tuple(rig))
+
+
+def compose(profile, joint_map, direction, backend=None, rest_joint_map=None):
     """Bone pairs for one direction, from a rig profile and a backend's {role id: joint name} map.
 
     TO_MODEL: rig read bone -> model joint. FROM_MODEL: model joint -> rig write bone, with the
     corrections recorded for `backend`, and the read bone as pivot when it isn't the control. Roles without a bone on the rig side, or unknown to the backend,
-    are skipped. Offset mode and Use Translation come from the profile in both directions.
+    are skipped. Offset mode and Use Translation come from the profile in both directions. A hand whose index and
+    little finger are mapped on both skeletons (in joint_map, or in rest_joint_map: joints the model's skeleton has
+    but doesn't move) is turned by its palm (BonePair.palm).
     """
     if direction not in (TO_MODEL, FROM_MODEL):
         raise ValueError(f"Unknown direction '{direction}' (expected {TO_MODEL} or {FROM_MODEL}).")
 
     pairs = []
+    known = {**(rest_joint_map or {}), **joint_map}
     for binding in profile.roles:
         joint = joint_map.get(binding.role)
         if not joint:
             continue
+        palm = _palm(profile, binding, known, direction)
         if direction == TO_MODEL:
             if binding.read_bone:
-                pairs.append(BonePair(binding.read_bone, joint, binding.offset_mode, binding.use_translation))
+                pairs.append(BonePair(binding.read_bone, joint, binding.offset_mode, binding.use_translation,
+                                      palm=palm))
         elif binding.write_bone:
             correction = binding.corrections.get(backend) if backend else None
             # The joint's head matches the read bone's head on the rig, not necessarily the control's
             # The joint matches the read bone on the rig, not necessarily the control (its head, its orientation)
             pivot = binding.read_bone if binding.read_bone and binding.read_bone != binding.write_bone else ""
             pairs.append(BonePair(joint, binding.write_bone, binding.offset_mode, binding.use_translation,
-                                  correction, pivot))
+                                  correction, pivot, palm))
     return pairs

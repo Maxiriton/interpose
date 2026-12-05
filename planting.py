@@ -107,7 +107,7 @@ def rig_legs(rig, model, rig_profile, backend, translation_scale):
                               1.0 / translation_scale, legs), None
 
 
-def _skeleton(model):
+def model_skeleton(model):
     """(names, parents, rest heads) of the model armature, parents first"""
     order = []
     stack = [bone for bone in model.data.bones if bone.parent is None][::-1]
@@ -171,7 +171,7 @@ def plant_motion(motion, rig, model, rig_profile, backend, translation_scale, wr
         if pose is None or pose.root_position is None:
             return Planted(f"no pose on frame {frame}")
         poses.append(pose)
-    names, parents, rest_heads = _skeleton(model)
+    names, parents, rest_heads = model_skeleton(model)
     rotations = {name: np.array([p.rotations.get(name, (1.0, 0.0, 0.0, 0.0)) for p in poses]) for name in names}
     roots = np.array([p.root_position for p in poses])
     positions = foot_plant.model_positions(names, parents, rest_heads, rotations, roots)

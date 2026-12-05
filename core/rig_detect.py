@@ -16,6 +16,10 @@ How:
   have a "pelvis" under the hips, only on the legs' side).
 - The spine bones between the hips and the neck are spread over spine, chest and upper chest; upper chest is
   the one the shoulders hang from. The neck bones over neck and upper neck.
+- The fingers are the chains under each hand named after them ("LeftHandIndex1", "index_01_l", "J_Bip_L_Index1",
+  "lThumb2"...). A finger's first bone is its metacarpal when its name says so ("index_metacarpal_l", "palm.01")
+  or when it starts at the wrist rather than at the knuckle (SOMA's "LeftHandIndex1"); bones past the third
+  phalanx (Mixamo's "LeftHandIndex4", an end bone) are left out.
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 
 from .profile import RigProfile, RoleBinding
-from .roles import ROLES, missing_required
+from .roles import FINGER_BONES, FINGERS, ROLES, finger_role_id, missing_required
 
 
 @dataclass(frozen=True)
@@ -156,6 +160,21 @@ _ROLE_NAMES = {key: re.compile(rf"(?:{pattern})\d*") for key, pattern in _ROLE_N
 
 def _is(key, base):
     return _ROLE_NAMES[key].fullmatch(compact(base)) is not None
+
+
+# The fingers' names, searched in the compact base name; helpers and end bones under the hand are left out
+_FINGER_NAMES = {
+    "thumb": re.compile(r"thumb|pollex"),
+    "index": re.compile(r"index|pointer|forefinger"),
+    "middle": re.compile(r"middle|mid"),
+    "ring": re.compile(r"ring"),
+    "pinky": re.compile(r"pinky|pinkie|little|small"),
+}
+_NOT_FINGER = re.compile(r"end|tip|nub|bend|twist|rot|ik|target|pole|helper|ctrl|ctl|master|null|share")
+_METACARPAL = re.compile(r"metacarpal|meta|carpal|base|palm|0+$")
+# Blender's metarig and Rigify name the metacarpals palm.01 (index) to palm.04 (pinky)
+_PALMS = {"palm01": "index", "palm1": "index", "palm02": "middle", "palm2": "middle", "palm03": "ring",
+          "palm3": "ring", "palm04": "pinky", "palm4": "pinky"}
 
 
 # --- Hierarchy
@@ -359,6 +378,13 @@ def detect(bones):
         else:
             result.notes.append("No bone between the hips and the neck: the spine is not mapped")
 
+    # Fingers, under each hand
+    for side in ("L", "R"):
+        hand = found.get(f"hand.{side}")
+        if hand is not None:
+            for role_id, bone in _fingers(tree, hand[0], side).items():
+                found[role_id] = (bone, BY_NAME)
+
     # A bone plays one role only (the first one found keeps it)
     used = {}
     for role in ROLES:
@@ -378,6 +404,44 @@ def detect(bones):
         result.notes.append("The bones named left are on the character's right (its feet point the other way): "
                             "its sides may be swapped")
     return result
+
+
+def _distance(a, b):
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+def _fingers(tree, hand, side):
+    """{finger role id: bone} for the fingers under a hand bone (see the module's docstring)"""
+    below = [name for name in tree.descendants(hand) if tree.side(name) in (side, "")]
+    found = {}
+    for finger in FINGERS:
+        candidates = []
+        for name in below:
+            base = compact(tree.base(name))
+            if _FINGER_NAMES[finger].search(base) and not _NOT_FINGER.search(base.replace(finger, "")):
+                candidates.append(name)
+            elif _PALMS.get(base) == finger:
+                candidates.append(name)
+        if not candidates:
+            continue
+        candidates.sort(key=lambda name: (tree.depth(name), tree.order.index(name)))
+        chain = [candidates[0]]
+        for name in candidates[1:]:
+            if chain[-1] in tree.ancestors(name):
+                chain.append(name)
+        bones = FINGER_BONES[finger]
+        first = compact(tree.base(chain[0]))
+        if bones[0] == 0:
+            hand_head = tree.bones[hand].head
+            head, tail = tree.bones[chain[0]].head, tree.bones[chain[0]].tail
+            named = _METACARPAL.search(first.replace(finger, "")) is not None or first in _PALMS
+            # A metacarpal starts at the wrist, a phalanx at the knuckle, past the middle of the hand
+            at_wrist = _distance(head, hand_head) < 0.5 * _distance(tail, hand_head)
+            if not (named or at_wrist):
+                bones = bones[1:]
+        for bone, name in zip(bones, chain):
+            found[finger_role_id(finger, bone, side)] = name
+    return found
 
 
 def _sub(a, b):

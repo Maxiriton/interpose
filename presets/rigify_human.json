@@ -186,6 +186,310 @@
             "offset_mode": "ROLL",
             "use_translation": false,
             "corrections": {}
+        },
+        {
+            "role": "thumb_1.L",
+            "read_bone": "ORG-thumb.01.L",
+            "write_bone": "thumb.01.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_2.L",
+            "read_bone": "ORG-thumb.02.L",
+            "write_bone": "thumb.02.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_3.L",
+            "read_bone": "ORG-thumb.03.L",
+            "write_bone": "thumb.03.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_0.L",
+            "read_bone": "ORG-palm.01.L",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_1.L",
+            "read_bone": "ORG-f_index.01.L",
+            "write_bone": "f_index.01.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_2.L",
+            "read_bone": "ORG-f_index.02.L",
+            "write_bone": "f_index.02.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_3.L",
+            "read_bone": "ORG-f_index.03.L",
+            "write_bone": "f_index.03.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_0.L",
+            "read_bone": "ORG-palm.02.L",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_1.L",
+            "read_bone": "ORG-f_middle.01.L",
+            "write_bone": "f_middle.01.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_2.L",
+            "read_bone": "ORG-f_middle.02.L",
+            "write_bone": "f_middle.02.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_3.L",
+            "read_bone": "ORG-f_middle.03.L",
+            "write_bone": "f_middle.03.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_0.L",
+            "read_bone": "ORG-palm.03.L",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_1.L",
+            "read_bone": "ORG-f_ring.01.L",
+            "write_bone": "f_ring.01.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_2.L",
+            "read_bone": "ORG-f_ring.02.L",
+            "write_bone": "f_ring.02.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_3.L",
+            "read_bone": "ORG-f_ring.03.L",
+            "write_bone": "f_ring.03.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_0.L",
+            "read_bone": "ORG-palm.04.L",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_1.L",
+            "read_bone": "ORG-f_pinky.01.L",
+            "write_bone": "f_pinky.01.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_2.L",
+            "read_bone": "ORG-f_pinky.02.L",
+            "write_bone": "f_pinky.02.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_3.L",
+            "read_bone": "ORG-f_pinky.03.L",
+            "write_bone": "f_pinky.03.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_1.R",
+            "read_bone": "ORG-thumb.01.R",
+            "write_bone": "thumb.01.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_2.R",
+            "read_bone": "ORG-thumb.02.R",
+            "write_bone": "thumb.02.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_3.R",
+            "read_bone": "ORG-thumb.03.R",
+            "write_bone": "thumb.03.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_0.R",
+            "read_bone": "ORG-palm.01.R",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_1.R",
+            "read_bone": "ORG-f_index.01.R",
+            "write_bone": "f_index.01.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_2.R",
+            "read_bone": "ORG-f_index.02.R",
+            "write_bone": "f_index.02.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_3.R",
+            "read_bone": "ORG-f_index.03.R",
+            "write_bone": "f_index.03.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_0.R",
+            "read_bone": "ORG-palm.02.R",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_1.R",
+            "read_bone": "ORG-f_middle.01.R",
+            "write_bone": "f_middle.01.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_2.R",
+            "read_bone": "ORG-f_middle.02.R",
+            "write_bone": "f_middle.02.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_3.R",
+            "read_bone": "ORG-f_middle.03.R",
+            "write_bone": "f_middle.03.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_0.R",
+            "read_bone": "ORG-palm.03.R",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_1.R",
+            "read_bone": "ORG-f_ring.01.R",
+            "write_bone": "f_ring.01.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_2.R",
+            "read_bone": "ORG-f_ring.02.R",
+            "write_bone": "f_ring.02.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_3.R",
+            "read_bone": "ORG-f_ring.03.R",
+            "write_bone": "f_ring.03.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_0.R",
+            "read_bone": "ORG-palm.04.R",
+            "write_bone": "",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_1.R",
+            "read_bone": "ORG-f_pinky.01.R",
+            "write_bone": "f_pinky.01.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_2.R",
+            "read_bone": "ORG-f_pinky.02.R",
+            "write_bone": "f_pinky.02.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_3.R",
+            "read_bone": "ORG-f_pinky.03.R",
+            "write_bone": "f_pinky.03.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
         }
     ],
     "limbs": [
@@ -401,5 +705,23 @@
                 ]
             ]
         }
-    ]
+    ],
+    "hand_controls": {
+        "L": [
+            "f_index.01_master.L",
+            "f_middle.01_master.L",
+            "f_ring.01_master.L",
+            "f_pinky.01_master.L",
+            "thumb.01_master.L",
+            "palm.L"
+        ],
+        "R": [
+            "f_index.01_master.R",
+            "f_middle.01_master.R",
+            "f_ring.01_master.R",
+            "f_pinky.01_master.R",
+            "thumb.01_master.R",
+            "palm.R"
+        ]
+    }
 }

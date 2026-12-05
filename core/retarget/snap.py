@@ -10,7 +10,7 @@ import math
 
 from mathutils import Matrix, Quaternion, Vector
 
-from .pairs import target_map
+from .pairs import palm_roll, target_map
 from .rig_model import BlenderPoser
 
 
@@ -39,6 +39,30 @@ def rest_offsets(source_obj, target_obj, source_name, target_name):
 
     # Rest offset: rotation difference between the two bones in their rest pose
     return roll, q_src.rotation_difference(q_tgt)
+
+
+def palm_normal(obj, hand, knuckles):
+    """The palm's normal in the hand bone's rest frame (x, y, z): from the hand's head to the heads of its knuckles
+    (index, pinky; BonePair.palm), at rest. None if a bone doesn't exist."""
+    bones = obj.data.bones
+    found = [bones.get(name) for name in (hand, *knuckles)]
+    if any(bone is None for bone in found):
+        return None
+    head = found[0].head_local
+    normal = (found[1].head_local - head).cross(found[2].head_local - head)
+    return tuple(found[0].matrix_local.to_quaternion().inverted() @ normal)
+
+
+def pair_palm_roll(source_obj, target_obj, pair):
+    """The roll of a hand pair measured on the palms (pairs.palm_roll), the target's side read on its pivot when it
+    has one; None without a palm, or a knuckle missing"""
+    if not pair.palm:
+        return None
+    source = palm_normal(source_obj, pair.source, pair.palm[0])
+    target = palm_normal(target_obj, pair.pivot or pair.target, pair.palm[1])
+    if source is None or target is None:
+        return None
+    return palm_roll(source, target)
 
 
 def compute_translation_scale(source_obj, target_obj, pairs):
@@ -140,6 +164,13 @@ class _ResolvedPair:
             # The target's rest orientation in the pivot's (armature space)
             self.pivot_relation = (self.pivot_bone.matrix_local.to_quaternion().inverted()
                                    @ self.tgt_pose_bone.bone.matrix_local.to_quaternion())
+        # A hand turned by its palm: the roll measured on the palms rather than on the bones' X axes
+        roll = pair_palm_roll(source_obj, target_obj, pair) if pair.offset_mode == 'ROLL' else None
+        if roll is not None:
+            if pair.pivot:
+                self.pivot_roll = roll
+            else:
+                self.roll = roll
 
 
 class Retargeter:

@@ -126,7 +126,7 @@ def main():
     task = generation.GenerationTask()
     checks.check(task.run(bpy.context, rig) and task.result is not None, "generated with every limb in IK")
     print("FINDING " + "; ".join(task.notes))
-    checks.check(len(rig.data.interpose_profile.roles) == 23 and "Rigify" in task.notes[0],
+    checks.check(len(rig.data.interpose_profile.roles) == 61 and "Rigify" in task.notes[0],
                  "the generation applied the Rigify preset to the empty profile")
     checks.check(task.modified, "the task knows the rig was changed before generating")
     checks.check(any("back in IK" in note for note in task.notes), "the report says the limbs are back in IK")

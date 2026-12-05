@@ -3,6 +3,29 @@ import numpy as np
 
 from core import quat
 
+# A stand-in for a hand model run after the body's model (HandPrior...), to test that path without a model: the
+# fingers half curled on every frame, following the hand, whatever the key poses' fingers. Degrees per bone, about
+# the axis curling the fingers toward the palm at rest (palms down: +Y for the left hand, -Y for the right one)
+STAND_IN_CURL = {"thumb": 15.0, "metacarpal": 5.0, "phalanx": 30.0}
+
+
+def stand_in_fingers(rotations, joint_names, parents):
+    """The fingers of `rotations` (frames, joints, 4: rotations from rest, world space) replaced by the stand-in hand
+    model's, hung from the body's own hands. parents: {joint name: parent name}. Returns a new array."""
+    rotations = np.array(rotations, dtype=np.float64)
+    index = {name: i for i, name in enumerate(joint_names)}
+    for name in joint_names:
+        finger, _, rest = name.partition("_")
+        if finger not in ("thumb", "index", "middle", "ring", "pinky") or not rest[:1].isdigit():
+            continue
+        bone, side = int(rest[0]), rest[-1]
+        degrees = STAND_IN_CURL["thumb" if finger == "thumb" else "metacarpal" if bone == 0 else "phalanx"]
+        axis = np.array((0.0, 1.0 if side == "L" else -1.0, 0.0))
+        curl = quat.from_axis_angle(axis * np.radians(degrees))
+        parent = rotations[:, index[parents[name]]]
+        rotations[:, index[name]] = quat.multiply(parent, np.broadcast_to(curl, parent.shape))
+    return rotations
+
 
 def key_poses(request):
     """{frame: Pose}: the request's key poses, and the motion around its range (context_before / context_after) as

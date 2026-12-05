@@ -121,6 +121,11 @@ class Checkpoint:
         return dict(soma.JOINT_MAP if self.skeleton == "soma" else CORE_JOINT_MAP)
 
     @property
+    def rest_joint_map(self):
+        """SOMA's fingers, in the output but not moved by the model (the Core skeleton has none)"""
+        return dict(soma.FINGER_JOINT_MAP) if self.skeleton == "soma" else {}
+
+    @property
     def end_effectors(self):
         return soma.END_EFFECTORS if self.skeleton == "soma" else CORE_END_EFFECTORS
 

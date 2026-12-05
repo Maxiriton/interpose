@@ -136,18 +136,22 @@ def main():
     detected = detect_preset(rig.data)
     checks.check(detected is not None and detected[0].startswith("Rigify"), "the Rigify preset matches the rig")
     scene.interpose_target = rig
-    checks.check(len(rig.data.interpose_profile.roles) == 23 and rig.data.interpose_profile.source == detected[0],
+    # The body's 23 roles and the fingers' 38
+    checks.check(len(rig.data.interpose_profile.roles) == 61 and rig.data.interpose_profile.source == detected[0],
                  f"choosing the character applied the preset ({rig.data.interpose_profile.source})")
     checks.check(detect_preset(bpy.data.armatures.new("empty")) is None, "no preset for an armature without its bones")
     rig_profile = rig.data.interpose_profile.to_core()
-    controls = [b.write_bone for b in rig_profile.roles if b.write_bone]
+    from interpose.core.roles import is_finger_role
+    # The interpolation backend doesn't generate the fingers (test_fingers.py): the body's controls
+    controls = [b.write_bone for b in rig_profile.roles if b.write_bone and not is_finger_role(b.role)]
     org_bones = [b.read_bone for b in rig_profile.roles if b.read_bone]
-    limbs = [b.read_bone for b in rig_profile.roles if b.offset_mode == 'ROLL']
+    limbs = [b.read_bone for b in rig_profile.roles if b.offset_mode == 'ROLL' and not is_finger_role(b.role)]
 
     checks.check(generation.find_key_frames(rig, rig_profile) == KEY_FRAMES, "key poses found on frames 1, 61, 120")
     checks.check(draw_generate_panel() == [], "Generate panel draws")
     before_poses = snapshot(rig, org_bones, KEY_FRAMES)
     before_keys = keys_by_type(rig, generation)
+    channels_before = generation.save_channels(rig)
 
     # 1. First generation
     start = time.perf_counter()
@@ -155,17 +159,24 @@ def main():
     print(f"FINDING interpolation backend, 120 frames, whole operator: {time.perf_counter() - start:.2f} s "
           f"(including the worker start)")
     model = rig.interpose.model_armature
-    checks.check(model is not None and armature_backend(model) == "interpolate" and model.hide_get(),
+    checks.check(model is not None and armature_backend(model) == "interpolate-hands" and model.hide_get(),
                  "model armature built, hidden")
-    checks.check(len(model.data.bones) == 23, f"model skeleton: one joint per role ({len(model.data.bones)})")
+    checks.check(len(model.data.bones) == 61, f"model skeleton: one joint per role ({len(model.data.bones)})")
 
     angle, dist = worst_change(rig, before_poses)
     checks.below(angle, 1e-4, "key poses untouched, worst bone direction (deg)")
     checks.below(dist, 1e-4, "key poses untouched, worst bone head (cm)")
     after_keys = keys_by_type(rig, generation)
     checks.check(user_keys(after_keys) == user_keys(before_keys), "user keys untouched (values and types)")
+    # The writers pose the controls through matrices: the channels they don't key (scales...) keep no float noise
+    animated = {(generation._bone_name(fc.data_path), fc.data_path.rsplit(".", 1)[-1], fc.array_index)
+                for fc in generation.bone_fcurves(rig)}
+    noise = [(name, channel) for (name, channel), values in channels_before.items()
+             if any((name, channel, i) not in animated and getattr(rig.pose.bones[name], channel)[i] != value
+                    for i, value in enumerate(values))]
+    checks.check(not noise, f"the channels no key animates are left as they were ({len(noise)}: {noise[:3]})")
 
-    rotation_curve = {c: next((path, 0) for path, _i in after_keys if path.startswith(f'pose.bones["{c}"].rotation'))
+    rotation_curve ={c: next((path, 0) for path, _i in after_keys if path.startswith(f'pose.bones["{c}"].rotation'))
                       for c in controls}
     checks.check(len(rotation_curve) == 20, f"{len(rotation_curve)} controls written")
     # Rigify's shoulders are in Euler: they keep their rotation mode
@@ -182,7 +193,8 @@ def main():
 
     # The rig follows the model's motion between the key poses
     from interpose.backends.interpolate.backend import InterpolateBackend
-    joint_of = {b.read_bone: InterpolateBackend.joint_map[b.role] for b in rig_profile.roles}
+    joint_of = {b.read_bone: InterpolateBackend.joint_map[b.role] for b in rig_profile.roles
+                if not is_finger_role(b.role)}
     total = count = 0
     worst = 0.0
     for frame in range(1, 121):
@@ -272,7 +284,8 @@ def main():
         task = generation.GenerationTask()
         checks.check(task.run(bpy.context, rig), "generation with partial poses")
         poses = task.request.key_poses
-        checks.check(poses[90].constrained_joints == ["head"] and len(poses[90].rotations) == 23,
+        # Every joint of the model's skeleton, its fingers (not moved) included
+        checks.check(poses[90].constrained_joints == ["head"] and len(poses[90].rotations) == 61,
                      f"frame 90 constrains the head, and lists every joint ({poses[90].constrained_joints})")
         checks.check(all(poses[f].constrained_joints is None for f in (1, 61, 120)), "the other key poses are whole")
     finally:

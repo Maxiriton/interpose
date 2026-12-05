@@ -67,13 +67,17 @@ def main(out_dir):
     checks.check(not left, f"nothing left under the old names ({left})")
     checks.check(migration.migrate_all() == [], "the migration runs only once")
 
-    # The data works: a new generation of segment 1 reuses the model's armature
+    # The data works: a new generation of segment 1. The interpolation backend's skeleton has had the fingers since
+    # Phase 10 (another skeleton id): its model's armature is built again, in place of the old one, which the
+    # migrated properties tell apart
     armatures = len([o for o in bpy.data.objects if o.type == 'ARMATURE'])
     scene.frame_set(1)
     checks.check(bpy.ops.interpose.regenerate_segment('EXEC_DEFAULT', index=0) == {'FINISHED'},
                  "segment 1 generated again")
-    checks.check(state.model_armature == model and len([o for o in bpy.data.objects if o.type == 'ARMATURE']) == armatures,
-                 "the model's armature reused, not rebuilt")
+    rebuilt = state.model_armature
+    checks.check(rebuilt is not None and generation.armature_backend(rebuilt) == "interpolate-hands"
+                 and len([o for o in bpy.data.objects if o.type == 'ARMATURE']) == armatures,
+                 "the model's armature built again for the backend's new skeleton, in place of the old one")
     checks.check(same_keys(keys(rig), expected["keys"]), "the same keys (same seed, same key poses)")
     checks.check(bpy.ops.interpose.clear_generated_keys('EXEC_DEFAULT') == {'FINISHED'}, "Clear Generated Keys")
     types = {p.type for fc in generation.channelbag(rig).fcurves for p in fc.keyframe_points}

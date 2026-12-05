@@ -1,5 +1,5 @@
 """Kimodo's constants; its skeleton is SOMA (backends/shared/soma.py). No bpy."""
-from ..shared.soma import END_EFFECTORS, JOINT_MAP, ROOT_JOINT  # noqa: F401
+from ..shared.soma import END_EFFECTORS, FINGER_JOINT_MAP, JOINT_MAP, ROOT_JOINT  # noqa: F401
 
 MODEL_FPS = 30.0
 # Longest motion Kimodo's own demo generates, in seconds

@@ -80,11 +80,13 @@ def draw_panels(panels=None):
     errors = []
     from interpose import ui
     for panel in panels or (ui.INTERPOSE_PT_RigProfilePanel, ui.INTERPOSE_PT_RigLimbsPanel,
-                            ui.INTERPOSE_PT_RigAdvancedPanel, ui.INTERPOSE_MT_ProfileFiles,
-                            ui.INTERPOSE_PT_GeneratePanel, ui.INTERPOSE_MT_EditorMenu):
+                            ui.INTERPOSE_PT_RigHandsPanel, ui.INTERPOSE_PT_RigAdvancedPanel,
+                            ui.INTERPOSE_MT_ProfileFiles, ui.INTERPOSE_PT_GeneratePanel, ui.INTERPOSE_MT_EditorMenu):
         if hasattr(panel, "poll") and not panel.poll(bpy.context):
             continue
         fake = type("Panel", (), {"layout": CheckingLayout(errors)})()
+        if hasattr(panel, "draw_header"):
+            panel.draw_header(fake, bpy.context)
         panel.draw(fake, bpy.context)
     fake = type("Header", (), {"layout": CheckingLayout(errors)})()
     ui.draw_editor_header(fake, bpy.context)

@@ -3,7 +3,8 @@
 The user maps their rig once, to roles (hips, upper arm, shin...). Each motion model backend maps the roles
 to its own joints. Composing both gives direct bone pairs (see core.profile.compose).
 
-Side roles end with ".L" or ".R", like Blender's bone names.
+Side roles end with ".L" or ".R", like Blender's bone names. The fingers are roles too (the Hand group), all of them
+optional: a model generating the fingers writes them, otherwise the add-on in-betweens them itself (fingers.py).
 """
 from __future__ import annotations
 
@@ -13,6 +14,16 @@ from dataclasses import dataclass
 SPINE = "SPINE"
 ARM = "ARM"
 LEG = "LEG"
+HAND = "HAND"
+
+# The fingers, thumb first. The thumb has three bones (the first one stands for its metacarpal, as in most rigs and in
+# SOMA); the other fingers four: the metacarpal (0, inside the palm) and three phalanges (1 to 3)
+FINGERS = ("thumb", "index", "middle", "ring", "pinky")
+FINGER_BONES = {"thumb": (1, 2, 3), "index": (0, 1, 2, 3), "middle": (0, 1, 2, 3), "ring": (0, 1, 2, 3),
+                "pinky": (0, 1, 2, 3)}
+SIDES = ("L", "R")
+# The knuckles whose heads, with the hand's, give the palm's normal (the index's and the little finger's first phalanges)
+PALM_KNUCKLES = ("index_1", "pinky_1")
 
 
 @dataclass(frozen=True)
@@ -32,7 +43,22 @@ class Role:
 
 def _side_roles(base_id, label, group, required=False, offset_mode="ROLL"):
     return [Role(f"{base_id}.{side}", f"{label} ({side})", group, offset_mode, required=required)
-            for side in ("L", "R")]
+            for side in SIDES]
+
+
+def finger_role_id(finger, bone, side):
+    """'index_1.L': the role of a finger's bone (0: its metacarpal, 1 to 3: its phalanges)"""
+    return f"{finger}_{bone}.{side}"
+
+
+def _finger_label(finger, bone):
+    return f"{finger.capitalize()} {'Metacarpal' if bone == 0 else bone}"
+
+
+def _finger_roles():
+    # Fingers copy the direction, like the limbs
+    return [Role(finger_role_id(finger, bone, side), f"{_finger_label(finger, bone)} ({side})", HAND, "ROLL")
+            for side in SIDES for finger in FINGERS for bone in FINGER_BONES[finger]]
 
 
 ROLES = (
@@ -56,9 +82,13 @@ ROLES = (
     # direction put Auto-Rig Pro's and CloudRig's characters on tiptoe)
     + _side_roles("foot", "Foot", LEG, required=True, offset_mode="REST_OFFSET")
     + _side_roles("toes", "Toes", LEG, offset_mode="REST_OFFSET")
+    + _finger_roles()
 )
 
 ROLES_BY_ID = {role.id: role for role in ROLES}
+# The body's roles, and the fingers' (the Hand group)
+BODY_ROLES = tuple(role for role in ROLES if role.group != HAND)
+FINGER_ROLES = tuple(role for role in ROLES if role.group == HAND)
 
 # Between the hips and the neck: a rig maps at least one of them
 SPINE_BODY = ("spine", "chest", "upper_chest")
@@ -72,6 +102,17 @@ def missing_required(role_ids):
     if not present.intersection(SPINE_BODY):
         missing.insert(1 if "hips" in missing else 0, "spine")
     return missing
+
+
+def is_finger_role(role_id):
+    """Whether a role id is a finger's (the Hand group)"""
+    role = ROLES_BY_ID.get(role_id)
+    return role is not None and role.group == HAND
+
+
+def finger_roles(side):
+    """The finger roles of one side ("L" or "R"), thumb first, each finger from its base"""
+    return [role for role in FINGER_ROLES if role.id.endswith(f".{side}")]
 
 
 def get_role(role_id):

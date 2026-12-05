@@ -30,6 +30,8 @@ class KimodoBackend(Backend):
                                 # Its root2d constraint: a dense path or waypoints
                                 root_path=True)
     joint_map = dict(joints.JOINT_MAP)
+    # SOMA's fingers: in its output, the same relaxed pose on every frame
+    rest_joint_map = dict(joints.FINGER_JOINT_MAP)
 
     def settings_class(self):
         return INTERPOSE_KimodoSettings

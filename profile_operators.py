@@ -6,13 +6,13 @@ import re
 
 import bpy
 from bpy.types import Operator
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from .core import profile as core_profile
 from .core import rig_detect
 from .core.retarget.fk_snap import snap_fk_on_frames
-from .core.roles import ROLES, get_role
+from .core.roles import BODY_ROLES, ROLES, get_role
 
 PRESETS_DIR = os.path.join(os.path.dirname(__file__), "presets")
 FRAME_RANGE = re.compile(r"^(-?\d+)(?:\s*-\s*(-?\d+))?$")
@@ -68,7 +68,8 @@ def preset_profile(path):
 
 def fit_preset(armature, rig_profile):
     """The preset fitted to an armature: its optional roles whose bones are missing left out (a Rigify rig
-    without toes). None if a bone of a required role or of a limb is missing."""
+    without toes, or without fingers), and its hand controls missing. None if a bone of a required role or of a limb
+    is missing."""
     roles = []
     for binding in rig_profile.roles:
         names = [name for name in (binding.read_bone, binding.write_bone) if name]
@@ -76,7 +77,10 @@ def fit_preset(armature, rig_profile):
             roles.append(binding)
         elif get_role(binding.role).required:
             return None
-    fitted = core_profile.RigProfile(roles=roles, limbs=rig_profile.limbs)
+    hands = {side: [name for name in names if armature.bones.get(name) is not None]
+             for side, names in rig_profile.hand_controls.items()}
+    fitted = core_profile.RigProfile(roles=roles, limbs=rig_profile.limbs,
+                                     hand_controls={side: names for side, names in hands.items() if names})
     if missing_bones(armature, fitted):
         return None
     return fitted
@@ -170,6 +174,7 @@ def missing_bones(armature, rig_profile):
         used.update(name for snap in limb.ik_snap for name in (snap.ik_control, snap.followed_bone) if name)
         if limb.switch_bone:
             used.add(limb.switch_bone)
+    used.update(name for names in rig_profile.hand_controls.values() for name in names)
     return sorted(name for name in used if armature.bones.get(name) is None)
 
 
@@ -195,7 +200,8 @@ def profile_editable(context):
 
 
 class INTERPOSE_OT_ProfileAddRoles(Operator):
-    """Add the humanoid roles missing from the rig profile, with their default settings"""
+    """Add the body's humanoid roles missing from the rig profile, with their default settings (the fingers are
+    assigned in the Hands panel)"""
     bl_idname = "interpose.profile_add_roles"
     bl_label = "Add Roles"
     bl_options = {'REGISTER', 'UNDO'}
@@ -208,7 +214,7 @@ class INTERPOSE_OT_ProfileAddRoles(Operator):
         profile = active_armature(context).data.interpose_profile
         existing = {b.role for b in profile.roles}
         added = 0
-        for role in ROLES:
+        for role in BODY_ROLES:
             if role.id in existing:
                 continue
             item = profile.roles.add()
@@ -440,6 +446,56 @@ class INTERPOSE_OT_ProfileClearRole(Operator):
         return {'CANCELLED'}
 
 
+class INTERPOSE_OT_HandControlAdd(Operator):
+    """Add a hand control: a control whose keys pose the fingers too (a finger's curl master, the palm, a fist).
+    The selected bones (Pose Mode) are added; without any, an empty entry to fill in"""
+    bl_idname = "interpose.hand_control_add"
+    bl_label = "Add Hand Control"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    side: EnumProperty(name="Side", items=[('L', "Left", ""), ('R', "Right", "")], default='L')
+
+    @classmethod
+    def poll(cls, context):
+        return profile_editable(context)
+
+    def execute(self, context):
+        armature = active_armature(context).data
+        profile = armature.interpose_profile
+        present = {(item.side, item.bone) for item in profile.hand_controls}
+        selected = [bone.name for bone in (context.selected_pose_bones or ()) if bone.id_data.data == armature]
+        names = [name for name in selected if (self.side, name) not in present] if selected else [""]
+        for name in names:
+            item = profile.hand_controls.add()
+            item.side, item.bone = self.side, name
+        profile.hand_controls_active_index = len(profile.hand_controls) - 1
+        clear_check(armature)
+        return {'FINISHED'}
+
+
+class INTERPOSE_OT_HandControlRemove(Operator):
+    """Remove the hand control from the rig profile: its keys are left as they are"""
+    bl_idname = "interpose.hand_control_remove"
+    bl_label = "Remove Hand Control"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    index: IntProperty(name="Index", default=-1)
+
+    @classmethod
+    def poll(cls, context):
+        return profile_editable(context)
+
+    def execute(self, context):
+        armature = active_armature(context).data
+        profile = armature.interpose_profile
+        if not 0 <= self.index < len(profile.hand_controls):
+            return {'CANCELLED'}
+        profile.hand_controls.remove(self.index)
+        profile.hand_controls_active_index = min(profile.hand_controls_active_index, len(profile.hand_controls) - 1)
+        clear_check(armature)
+        return {'FINISHED'}
+
+
 class INTERPOSE_OT_ProfileSelectRole(Operator):
     """Select the role's bones in the viewport (Pose Mode), to see them"""
     bl_idname = "interpose.profile_select_role"
@@ -593,6 +649,8 @@ classes = (
     INTERPOSE_OT_ProfileDetect,
     INTERPOSE_OT_ProfileAssign,
     INTERPOSE_OT_ProfileClearRole,
+    INTERPOSE_OT_HandControlAdd,
+    INTERPOSE_OT_HandControlRemove,
     INTERPOSE_OT_ProfileSelectRole,
     INTERPOSE_OT_CheckRig,
     INTERPOSE_OT_ProfileAddRoles,

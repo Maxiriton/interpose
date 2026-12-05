@@ -213,6 +213,7 @@ def main():
         test_rig = os.path.join(rig_dir, "rig_keyposes.blend")
         if os.path.exists(test_rig):
             results["generate"] = run_blender(args.blender, "test_generate.py", blend=test_rig, env=env)
+            results["fingers"] = run_blender(args.blender, "test_fingers.py", blend=test_rig, env=env)
             results["path"] = run_blender(args.blender, "test_path.py", blend=test_rig, env=env)
             # Its hips control turned on the key poses: between torso (written) and ORG-spine (read)
             results["rig_rigify"] = run_blender(args.blender, "test_rigs.py",

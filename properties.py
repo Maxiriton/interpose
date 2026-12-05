@@ -131,6 +131,11 @@ class INTERPOSE_CharacterState(PropertyGroup):
                              description="Keep the feet planted while they are on the ground, and never through it: "
                                          "the legs bent and the hips lowered where the rig's proportions differ from "
                                          "the model's", override=OVERRIDABLE)
+    fingers_follow_hands: BoolProperty(
+        name="Fingers Follow Hands", default=True, override=OVERRIDABLE,
+        description="Between the keys of the fingers, time their motion by the generated hands': they change while "
+                    "the hand moves and settle when it stops (the rig's finger controls, written as Generated keys). "
+                    "Off: Blender's interpolation of the finger keys. Not used with a model generating the fingers")
     show_contacts: BoolProperty(name="Foot Contacts", default=True, update=path_track.update_redraw,
                                 description="Draw where the feet are planted in the 3D viewport: a ring at each "
                                             "footprint, brighter under the feet on the ground on the current frame",
@@ -214,12 +219,28 @@ class INTERPOSE_LimbSnap(PropertyGroup):
                                 description="How the IK controls are snapped to the generated FK motion, in order")
 
 
+side_items = (
+    ('L', "Left", "The left hand"),
+    ('R', "Right", "The right hand"),
+)
+
+
+class INTERPOSE_HandControl(PropertyGroup):
+    """A control posing a hand's fingers besides the finger roles' (Rigify's finger masters, Auto-Rig Pro's fist)"""
+    bone: StringProperty(name="Control", override=OVERRIDABLE)
+    side: EnumProperty(name="Side", items=side_items, default='L', override=OVERRIDABLE)
+
+
 class INTERPOSE_RigProfile(PropertyGroup):
     """How this armature maps to the humanoid roles"""
     roles: CollectionProperty(type=INTERPOSE_RoleBinding, override=OVERRIDABLE_COLLECTION)
     roles_active_index: IntProperty(default=0, override=OVERRIDABLE)
     limbs: CollectionProperty(type=INTERPOSE_LimbSnap, override=OVERRIDABLE_COLLECTION)
     limbs_active_index: IntProperty(default=0, override=OVERRIDABLE)
+    hand_controls: CollectionProperty(type=INTERPOSE_HandControl, override=OVERRIDABLE_COLLECTION,
+                                      description="Controls posing the fingers besides the finger roles': their keys "
+                                                  "don't make key poses, and they are in-betweened with the fingers")
+    hand_controls_active_index: IntProperty(default=0, override=OVERRIDABLE)
     source: StringProperty(name="Preset", description="Preset the profile was loaded from (empty: set up by hand "
                                                       "or imported)", override=OVERRIDABLE)
     use_controls: BoolProperty(
@@ -249,14 +270,19 @@ class INTERPOSE_RigProfile(PropertyGroup):
                 ik_snap=[core_profile.IkSnap(s.ik_control, s.followed_bone, s.mode)
                          for s in limb.ik_snap if s.ik_control],
             ))
+        for item in self.hand_controls:
+            if item.bone:
+                result.hand_controls.setdefault(item.side, []).append(item.bone)
         return result
 
     def from_core(self, rig_profile):
         """Replace the whole profile with a core.profile.RigProfile"""
         self.roles.clear()
         self.limbs.clear()
+        self.hand_controls.clear()
         self.roles_active_index = 0
         self.limbs_active_index = 0
+        self.hand_controls_active_index = 0
         self.use_controls = bool(rig_profile.limbs) or any(b.write_bone != b.read_bone for b in rig_profile.roles)
         for b in rig_profile.roles:
             item = self.roles.add()
@@ -286,6 +312,11 @@ class INTERPOSE_RigProfile(PropertyGroup):
                 entry.ik_control = snap.ik_control
                 entry.followed_bone = snap.followed_bone
                 entry.mode = snap.mode
+        for side, names in rig_profile.hand_controls.items():
+            for name in names:
+                item = self.hand_controls.add()
+                item.bone = name
+                item.side = side
 
 
 classes = (
@@ -298,6 +329,7 @@ classes = (
     INTERPOSE_BoneRef,
     INTERPOSE_IkSnap,
     INTERPOSE_LimbSnap,
+    INTERPOSE_HandControl,
     INTERPOSE_RigProfile,
 )
 

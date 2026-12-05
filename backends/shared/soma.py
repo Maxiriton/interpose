@@ -36,3 +36,15 @@ for _side, _soma in (("L", "Left"), ("R", "Right")):
         f"foot.{_side}": f"{_soma}Foot",
         f"toes.{_side}": f"{_soma}ToeBase",
     })
+
+# Finger role -> SOMA joint, for a hand model run after the body's (HandPrior, once licensed: ROADMAP.md, Phase 10). Not
+# in JOINT_MAP: Kimodo and ARDY generate SOMASkeleton30, whose hand ends at the wrist (the 77-joint output fills the
+# fingers with the same relaxed pose on every frame). SOMA's Index1 is the index's metacarpal, Index2 to 4 its
+# phalanges; its thumb has three bones, like the roles'.
+FINGER_JOINT_MAP = {}
+for _side, _soma in (("L", "Left"), ("R", "Right")):
+    for _finger in ("thumb", "index", "middle", "ring", "pinky"):
+        _bones = (1, 2, 3) if _finger == "thumb" else (0, 1, 2, 3)
+        for _bone in _bones:
+            _joint = _bone if _finger == "thumb" else _bone + 1
+            FINGER_JOINT_MAP[f"{_finger}_{_bone}.{_side}"] = f"{_soma}Hand{_finger.capitalize()}{_joint}"

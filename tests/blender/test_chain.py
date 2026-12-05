@@ -61,7 +61,10 @@ def import_generated(spike_dir):
 
 
 def limb_bones(rig_profile):
-    return [b.read_bone for b in rig_profile.roles if b.offset_mode == 'ROLL' and b.read_bone]
+    """The limbs' read bones (the fingers left out: Kimodo doesn't generate them)"""
+    from interpose.core.roles import is_finger_role
+    return [b.read_bone for b in rig_profile.roles if b.offset_mode == 'ROLL' and b.read_bone
+            and not is_finger_role(b.role)]
 
 
 def snapshot(rig, names):
@@ -208,13 +211,15 @@ def main(mode, spike_dir, reference_dir):
     checks.below(worst_hips, 0.1, "rig hips follow the generated hips' movement, worst (cm)")
 
     # The spike snapped with 5 fixed passes, too few for the hands (6 levels of dependencies): they were up to
-    # 1.9 degrees off the generated motion. Snapping by dependency level is exact (checked just above).
-    hands = {"ORG-hand.L", "ORG-hand.R"}
+    # 1.9 degrees off the generated motion. Snapping by dependency level is exact (checked just above). The fingers,
+    # not generated, turn with the hands.
+    from interpose.core.roles import is_finger_role
+    hands = {"ORG-hand.L", "ORG-hand.R"} | {b.read_bone for b in rig_profile.roles if is_finger_role(b.role)}
     rot, loc = compare_matrices(rig, reference, clip, names=set(org_bones) - hands)
     checks.below(rot, 0.001, "rig vs the spike's result over the clip, worst rotation of the ORG bones but the hands (deg)")
     checks.below(loc, 1.5, "rig vs the spike's result over the clip, worst position of the ORG bones (cm, the spike's hips)")
     rot, _loc = compare_matrices(rig, reference, clip, names=hands)
-    checks.below(rot, 2.0, "rig vs the spike's result, hands (deg, the spike's were not converged)")
+    checks.below(rot, 2.0, "rig vs the spike's result, hands and fingers (deg, the spike's hands were not converged)")
 
     keys = rig.animation_data.action
     from bpy_extras.anim_utils import action_get_channelbag_for_slot

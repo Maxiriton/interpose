@@ -38,6 +38,9 @@ class Capabilities:
     of that motion it needs on each side (the add-on sends at least one frame more).
     root_path: follows a path on the ground (GenerationRequest.root_path: the root's position on given frames, a
     dense path or waypoints). Otherwise the character's path is ignored.
+    fingers: generates the fingers: its joint map has the finger roles, and its motion moves them (a hand model run
+    after the body's, in the model's worker). The add-on writes them, fading into the animator's finger keys.
+    Otherwise the add-on in-betweens the fingers itself, timed by the generated hands' motion (fingers.py).
     """
     prompt: bool = False
     min_key_poses: int = 2
@@ -47,6 +50,7 @@ class Capabilities:
     motion_context: bool = False
     context_duration: float = 0.0
     root_path: bool = False
+    fingers: bool = False
     seed: bool = False
     max_duration: float | None = None
     native_fps: float | None = None
@@ -62,6 +66,9 @@ class Backend:
     capabilities = Capabilities()
     # {humanoid role id: joint name}, composed with the rig profile (core.profile.compose)
     joint_map: dict[str, str] = {}
+    # {finger role id: joint name} of the joints its skeleton has but its motion doesn't move (the fingers of a model
+    # not generating them): their rest pose turns the hands by their palms (core.retarget.pairs.BonePair.palm)
+    rest_joint_map: dict[str, str] = {}
     # Seconds to wait for the model to load ("load" request), and for a generation
     load_timeout = 600.0
     generate_timeout = 600.0
