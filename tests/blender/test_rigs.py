@@ -16,8 +16,8 @@ rig's own controls (an IK hand moved where the limb is in IK, else the FK contro
 In-betweens with the interpolation backend: the key poses stay (their bones turned as they were, the fingers too, the
 hands turned by their palms), the motion goes between them. The fingers: keyed as they are on the key pose before
 the last and curled on a new one after the last, the body holding still from the last, they follow the hand
-(measured against Blender's interpolation of the same keys). With Kimodo's Python: the prompt alone, 2 s, the
-character walks; its feet and palms turn like the model's.
+(measured against Blender's interpolation of the same keys). With Kimodo's Python: the prompt alone, 2 s (the file's
+keys there removed), the character walks; its feet and palms turn like the model's, its limbs point like the model's.
 """
 import math
 import os
@@ -253,6 +253,41 @@ def palm_gaps(rig, profile, model, joint_map, frames, side="L"):
     return gaps
 
 
+def limb_gaps(rig, profile, model, joint_map, frames):
+    """{role: [degrees]}: between the rig's limb and the model's on each frame, a limb going from its role's head to
+    the next role's (the read bones', the joints'), whatever way the bones point (an SMPL skeleton's all point up)"""
+    from interpose.core.roles import limb_neighbours
+    scene = bpy.context.scene
+    limbs = []
+    for binding in profile.roles:
+        following = limb_neighbours(binding.role)[1]
+        after = profile.binding(following) if following else None
+        if (binding.offset_mode == 'ROLL' and binding.read_bone and after is not None and after.read_bone
+                and binding.role in joint_map and following in joint_map):
+            limbs.append((binding.role, (binding.read_bone, after.read_bone),
+                          (joint_map[binding.role], joint_map[following])))
+    gaps = {role: [] for role, _rig, _model in limbs}
+
+    def direction(obj, bones):
+        heads = [obj.matrix_world @ obj.pose.bones[name].head for name in bones]
+        return heads[1] - heads[0]
+    for frame in frames:
+        scene.frame_set(frame)
+        for role, rig_bones, model_bones in limbs:
+            gaps[role].append(math.degrees(direction(rig, rig_bones).angle(direction(model, model_bones), 0.0)))
+    return gaps
+
+
+def remove_keys(rig, first, last):
+    """Remove the rig's keys on frames first to last"""
+    from interpose import generation
+    bag = generation.channelbag(rig)
+    for fcurve in bag.fcurves if bag is not None else ():
+        for point in reversed([p for p in fcurve.keyframe_points if first <= round(p.co.x) <= last]):
+            fcurve.keyframe_points.remove(point, fast=True)
+        fcurve.update()
+
+
 def read_points(rig, profile, frames, fingers=False):
     """{frame: {read bone: world head}}: the body roles' read bones, or the fingers' (fingers=True)"""
     from interpose.core.roles import is_finger_role
@@ -396,6 +431,8 @@ def main():
         state.prompt = "A person walks forward"
         state.range_mode = 'CUSTOM'
         state.range_start, state.range_duration = 100, 60
+        # The file's own keys there (the SMPL skeleton's, on every frame) would make every frame a key pose
+        remove_keys(rig, 100, 159)
         hips = rig_profile.binding("hips").read_bone
         scene.frame_set(100)
         origin = rig.matrix_world @ rig.pose.bones[hips].head
@@ -430,6 +467,18 @@ def main():
         print(f"FINDING Kimodo: the feet turn {mean_gap:.1f} deg away from the model's on average, "
               f"{max(gaps):.1f} at most")
         checks.below(mean_gap, 5.0, "Kimodo: the feet turn like the model's (deg)")
+
+        # The limbs point like the model's, from joint to joint, whatever way the rig's bones point (an SMPL
+        # skeleton's all point up: given the model bones' directions, its legs and arms pointed up, 175 degrees off).
+        # A bone within pairs.ALONG_LIMB of its limb copies its own axis: the Mixamo FBX's shins, 4 degrees off theirs.
+        gaps = limb_gaps(rig, rig_profile, model, JOINT_MAP, range(100, 160, 3))
+        for group, roles, limit in (("arms", ("shoulder", "upper_arm", "forearm"), 7.0),
+                                    ("legs", ("thigh", "shin"), 7.0)):
+            found = [a for role, angles in gaps.items() if role.partition(".")[0] in roles for a in angles]
+            if found:
+                print(f"FINDING Kimodo: the {group} point {sum(found) / len(found):.2f} deg away from the model's "
+                      f"on average, {max(found):.2f} at most")
+                checks.below(max(found), limit, f"Kimodo: the {group} point like the model's, worst (deg)")
 
         # The palms turn like the model's: the hand copies the model hand's direction, and its roll measured at rest
         from interpose.backends.shared.soma import FINGER_JOINT_MAP

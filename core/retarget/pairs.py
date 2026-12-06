@@ -6,6 +6,10 @@ from dataclasses import dataclass
 
 OFFSET_MODES = ("ROLL", "REST_OFFSET")
 IDENTITY_QUATERNION = (1.0, 0.0, 0.0, 0.0)
+# A bone whose Y axis is within this angle of its limb (its head to the next joint's) lies along it: a ROLL pair turns
+# it by its own axis. Further off (an SMPL skeleton's bones all point up, whatever their limb), by its limb's. The
+# rigs whose bones follow their limbs are at most 6.3 degrees off (a hand's to its middle knuckle), SMPL's at least 67.
+ALONG_LIMB = math.radians(30.0)
 
 
 @dataclass(frozen=True)
@@ -18,6 +22,11 @@ class BonePair:
         rest poses.
     use_translation: the target also copies the source's movement (root motion), scaled.
     correction: extra rotation (w, x, y, z) applied in the target bone's local space, or None.
+    limb: ((source from, source to), (target from, target to)): on each skeleton, the bones whose rest heads give the
+        limb's direction (the bone's own and the next joint's; for a bone ending its chain, its parent's and its own),
+        the target's side on the bones read (the pivot when there is one). A ROLL pair whose bone doesn't lie along
+        its limb (ALONG_LIMB) copies the limb's direction rather than the bone's axis (limb_swing, roll_rotation).
+        None: the bones' axes.
     pivot: the target-side bone that matches the source bone, when it isn't the target itself (a rig is read
         from one bone and written to another control: Rigify's ORG-spine and torso). For a translated pair, the
         source's movement is applied to the pivot, and the target keeps its offset to the pivot, turned with the
@@ -36,6 +45,7 @@ class BonePair:
     correction: tuple[float, float, float, float] | None = None
     pivot: str = ""
     palm: tuple[tuple[str, str], tuple[str, str]] | None = None
+    limb: tuple[tuple[str, str], tuple[str, str]] | None = None
 
     def __post_init__(self):
         if self.offset_mode not in OFFSET_MODES:
@@ -64,6 +74,65 @@ def rest_roll(source_rest, target_rest):
     else:
         roll = 2.0 * math.atan2(y, w)
     return math.atan2(math.sin(roll), math.cos(roll))
+
+
+def _multiply(a, b):
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return (aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw)
+
+
+def _inverse(q):
+    return (q[0], -q[1], -q[2], -q[3])
+
+
+def _rotate(q, v):
+    return _multiply(_multiply(q, (0.0, *v)), _inverse(q))[1:]
+
+
+def _about_y(angle):
+    return (math.cos(0.5 * angle), 0.0, math.sin(0.5 * angle), 0.0)
+
+
+def limb_swing(rest, direction):
+    """The rotation (w, x, y, z), in a bone's rest frame, swinging its Y axis onto its limb: its limb frame is
+    rest @ swing. rest: the bone's rest orientation; direction: its limb's (x, y, z), from its head to the next
+    joint's, in the same space. The identity when the bone lies along its limb (within ALONG_LIMB) or the direction is
+    null. The shortest swing; opposite directions take the half turn about X (where the limb frame's X axis points
+    about Y doesn't matter: roll_rotation cancels it)."""
+    x, y, z = _rotate(_inverse(rest), direction)
+    length = math.sqrt(x * x + y * y + z * z)
+    if length < 1e-9:
+        return IDENTITY_QUATERNION
+    x, y, z = x / length, y / length, z / length
+    if math.acos(max(-1.0, min(1.0, y))) <= ALONG_LIMB:
+        return IDENTITY_QUATERNION
+    # From (0, 1, 0) to (x, y, z): axis (0, 1, 0) x (x, y, z) = (z, 0, -x), half-angle quaternion
+    w = 1.0 + y
+    if w < 1e-9:
+        return (0.0, 1.0, 0.0, 0.0)
+    norm = math.sqrt(w * w + z * z + x * x)
+    return (w / norm, z / norm, 0.0, -x / norm)
+
+
+def roll_rotation(source_rest, target_rest, source_swing=IDENTITY_QUATERNION, target_swing=IDENTITY_QUATERNION,
+                  roll=None):
+    """The rotation (w, x, y, z) a ROLL pair applies in the target's frame, after giving it the source's orientation:
+    source_swing @ (roll about Y) @ target_swing^-1. Between the limb frames (rest @ swing, limb_swing), the target
+    takes the source's limb direction, turned about it by the roll: rest_roll of the limb frames unless `roll` is
+    given (a palm's, measured in the limb frames). Without swings, the roll about Y alone. The reverse pair's
+    rotation is this one's inverse."""
+    if roll is None:
+        roll = rest_roll(_multiply(source_rest, source_swing), _multiply(target_rest, target_swing))
+    return _multiply(_multiply(source_swing, _about_y(roll)), _inverse(target_swing))
+
+
+def in_limb_frame(swing, vector):
+    """A vector (x, y, z) of a bone's rest frame, in its limb frame (limb_swing)"""
+    return _rotate(_inverse(swing), vector)
 
 
 def palm_roll(source_normal, target_normal):

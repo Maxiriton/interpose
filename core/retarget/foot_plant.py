@@ -75,18 +75,21 @@ def axis_angle(axis, angle):
 @dataclass
 class Bone:
     """A bone read on the rig, written from a model joint. joint: the model's joint. mode: ROLL (the read bone takes
-    the joint's direction, turned by `roll` around it) or REST_OFFSET (it turns from its rest like the joint).
-    model_rest / rig_rest: their rest orientations (w, x, y, z)."""
+    the joint's direction, turned by `roll` around it; by `turn` in the joint's frame when given: the rotation of
+    core.retarget.pairs.roll_rotation, for bones that don't lie along their limbs) or REST_OFFSET (it turns from its
+    rest like the joint). model_rest / rig_rest: their rest orientations (w, x, y, z)."""
     joint: str
     mode: str
     model_rest: tuple
     rig_rest: tuple
     roll: float = 0.0
+    turn: tuple | None = None
 
     def orientation(self, rotations):
         """The read bone's orientation (..., 4) for the joint's rotations from rest (..., 4)"""
         if self.mode == ROLL:
-            twist = (np.cos(0.5 * self.roll), 0.0, np.sin(0.5 * self.roll), 0.0)
+            twist = self.turn if self.turn is not None else (np.cos(0.5 * self.roll), 0.0, np.sin(0.5 * self.roll),
+                                                             0.0)
             return quat.multiply(rotations, quat.multiply(self.model_rest, twist))
         return quat.multiply(rotations, self.rig_rest)
 

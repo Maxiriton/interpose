@@ -104,6 +104,31 @@ def missing_required(role_ids):
     return missing
 
 
+def _limb_chains():
+    """The limbs' chains of base role ids, root first: the arm's ends at the middle finger's knuckle (the hand's
+    direction), the fingers' are their own"""
+    return ([("shoulder", "upper_arm", "forearm", "hand", "middle_1"), ("thigh", "shin", "foot", "toes")]
+            + [tuple(f"{finger}_{bone}" for bone in FINGER_BONES[finger]) for finger in FINGERS])
+
+
+# Along the limbs (BonePair.limb): {base role id: the next joint's}, whose head ends the role's limb (the forearm's
+# for the upper arm, the middle finger's knuckle for the hand), and, for a role ending its chain, {base role id: the
+# joint before}, where the limb goes on straight from it at rest: the forearm after the upper arm, the shin after the
+# thigh, the hand after the forearm (a skeleton without fingers), a finger's bones. Not the shoulder's upper arm, the
+# foot or the toes: they bend from the bone before (the toes 32 degrees from the foot on the Rigify test rig).
+LIMB_NEXT = {chain[i]: chain[i + 1] for chain in _limb_chains() for i in range(len(chain) - 1)}
+LIMB_PREVIOUS = {"forearm": "upper_arm", "hand": "forearm", "shin": "thigh"}
+LIMB_PREVIOUS.update({chain[i + 1]: chain[i] for chain in _limb_chains()[2:] for i in range(len(chain) - 1)})
+
+
+def limb_neighbours(role_id):
+    """(the role before, the role after) a role along its limb: ('upper_arm.L', 'hand.L') for 'forearm.L'; None
+    where there is none (LIMB_PREVIOUS: the toes' before, a finger's end after)"""
+    base, dot, side = role_id.partition(".")
+    previous, following = LIMB_PREVIOUS.get(base), LIMB_NEXT.get(base)
+    return (f"{previous}{dot}{side}" if previous else None, f"{following}{dot}{side}" if following else None)
+
+
 def is_finger_role(role_id):
     """Whether a role id is a finger's (the Hand group)"""
     role = ROLES_BY_ID.get(role_id)

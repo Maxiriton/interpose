@@ -17,7 +17,8 @@ if REPO not in sys.path:
 
 from backends.kimodo.joints import JOINT_MAP  # noqa: E402
 from core import motion, profile, quat, roles  # noqa: E402
-from core.retarget.pairs import BonePair, rest_roll, target_map  # noqa: E402
+from core.retarget.pairs import (ALONG_LIMB, BonePair, in_limb_frame, limb_swing, rest_roll,  # noqa: E402
+                                 roll_rotation, target_map)
 
 PRESETS = os.path.join(REPO, "presets")
 
@@ -124,6 +125,94 @@ class TestRestRoll(unittest.TestCase):
             self.assert_angle(_x_axis_roll(source, target), angle)
 
 
+class TestLimbRoll(unittest.TestCase):
+    """A ROLL pair whose bones don't lie along their limbs (an SMPL skeleton's all point up) copies the limb's
+    direction: its rotation is taken between the limb frames"""
+
+    def assert_same_rotation(self, a, b, places=9):
+        self.assertAlmostEqual(abs(float(np.dot(a, b))), 1.0, places=places)
+
+    def assert_direction(self, a, b):
+        np.testing.assert_allclose(np.asarray(a) / np.linalg.norm(a), np.asarray(b) / np.linalg.norm(b), atol=1e-9)
+
+    def test_along_its_limb(self):
+        # Within ALONG_LIMB, the bone's own axis: no swing (the rigs whose bones follow their limbs are unchanged)
+        for rest in _random_rotations(5, 10):
+            for angle in (0.0, math.radians(6.3), ALONG_LIMB - 1e-6):
+                direction = quat.rotate(rest, quat.rotate(_turn((1.0, 0.0, 0.3), angle), (0.0, 1.0, 0.0)))
+                self.assertEqual(limb_swing(tuple(rest), tuple(direction)), (1.0, 0.0, 0.0, 0.0))
+        self.assertEqual(limb_swing((1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), (1.0, 0.0, 0.0, 0.0))
+
+    def test_swing_onto_the_limb(self):
+        # The limb frame's Y axis is the limb's direction, whichever way the bone points (opposite included)
+        for rest in _random_rotations(10, 11):
+            for direction in [(0.0, 0.0, -1.0), (1.0, 0.0, 0.0), (0.3, -0.2, 0.9),
+                              tuple(quat.rotate(rest, (0.0, -1.0, 0.0)))]:
+                swing = limb_swing(tuple(rest), direction)
+                axis = quat.rotate(rest, (0.0, 1.0, 0.0))
+                if math.acos(np.clip(np.dot(axis, direction) / np.linalg.norm(direction), -1.0, 1.0)) <= ALONG_LIMB:
+                    self.assertEqual(swing, (1.0, 0.0, 0.0, 0.0))
+                else:
+                    self.assert_direction(quat.rotate(quat.multiply(rest, swing), (0.0, 1.0, 0.0)), direction)
+
+    def test_without_swing_the_roll_about_y(self):
+        for source, target in zip(_random_rotations(10, 12), _random_rotations(10, 13)):
+            self.assert_same_rotation(roll_rotation(tuple(source), tuple(target)),
+                                      _turn((0.0, 1.0, 0.0), rest_roll(source, target)))
+
+    def smpl_leg(self):
+        """A model's thigh pointing down its limb, an SMPL rig's pointing up (its limb down, a little forward), its X
+        axis anywhere"""
+        model = _turn((1.0, 0.0, 0.0), -math.pi / 2.0)
+        rig = quat.multiply(_turn((1.0, 0.0, 0.0), math.pi / 2.0), _turn((0.0, 1.0, 0.0), 0.7))
+        return model, (0.0, 0.0, -1.0), rig, (0.0, -0.1, -1.0)
+
+    def test_limb_direction_copied(self):
+        # Every pose of the model's thigh gives the rig's limb the model's limb direction, and at rest the rig's rest
+        model, model_limb, rig, rig_limb = self.smpl_leg()
+        self.assert_direction(quat.rotate(model, (0.0, 1.0, 0.0)), model_limb)
+        self.assert_direction(quat.rotate(rig, (0.0, 1.0, 0.0)), (0.0, 0.0, 1.0))
+        s_model, s_rig = limb_swing(tuple(model), model_limb), limb_swing(tuple(rig), rig_limb)
+        turn = roll_rotation(tuple(model), tuple(rig), s_model, s_rig)
+        for pose in _random_rotations(10, 14):
+            written = quat.multiply(quat.multiply(pose, model), turn)
+            # The rig's limb, in its bone's frame, taken by the written orientation
+            limb_local = quat.rotate(quat.conjugate(rig), rig_limb)
+            self.assert_direction(quat.rotate(written, limb_local), quat.rotate(pose, model_limb))
+        # The bone's own axis would point the rig's limb up, where its bone points at rest
+        self.assertLess(np.dot(quat.rotate(quat.multiply(model, _turn((0.0, 1.0, 0.0), rest_roll(model, rig))),
+                                           quat.rotate(quat.conjugate(rig), rig_limb)), (0.0, 0.0, -1.0)), -0.9)
+
+    def test_rest_pose_kept_when_limbs_agree(self):
+        # The limbs in the same direction at rest: the model at rest gives the rig its rest orientation
+        model, model_limb, rig, _rig_limb = self.smpl_leg()
+        s_model, s_rig = limb_swing(tuple(model), model_limb), limb_swing(tuple(rig), model_limb)
+        self.assert_same_rotation(quat.multiply(model, roll_rotation(tuple(model), tuple(rig), s_model, s_rig)), rig)
+
+    def test_round_trip(self):
+        # The reverse pair's rotation is the inverse: a key pose taken to the model and back comes back as it went
+        model, model_limb, rig, rig_limb = self.smpl_leg()
+        s_model, s_rig = limb_swing(tuple(model), model_limb), limb_swing(tuple(rig), rig_limb)
+        there = roll_rotation(tuple(model), tuple(rig), s_model, s_rig)
+        back = roll_rotation(tuple(rig), tuple(model), s_rig, s_model)
+        self.assert_same_rotation(quat.multiply(there, back), (1.0, 0.0, 0.0, 0.0))
+
+    def test_limb_frame_twist_does_not_matter(self):
+        # A limb frame turned about its Y axis (another swing onto the same direction) gives the same rotation
+        model, model_limb, rig, rig_limb = self.smpl_leg()
+        s_model, s_rig = limb_swing(tuple(model), model_limb), limb_swing(tuple(rig), rig_limb)
+        turn = roll_rotation(tuple(model), tuple(rig), s_model, s_rig)
+        for a, b in ((0.4, 0.0), (0.0, -2.0), (1.0, 3.0)):
+            other = roll_rotation(tuple(model), tuple(rig), tuple(quat.multiply(s_model, _turn((0.0, 1.0, 0.0), a))),
+                                  tuple(quat.multiply(s_rig, _turn((0.0, 1.0, 0.0), b))))
+            self.assert_same_rotation(other, turn)
+
+    def test_palm_in_limb_frame(self):
+        swing = tuple(_turn((1.0, 0.0, 0.0), math.pi / 2.0))
+        np.testing.assert_allclose(in_limb_frame(swing, quat.rotate(swing, (0.2, 0.3, 0.4))), (0.2, 0.3, 0.4),
+                                   atol=1e-12)
+
+
 class TestRoles(unittest.TestCase):
     def test_default_offset_modes(self):
         # Phase 1 finding: limbs copy the direction (ROLL), the spine copies the rotation from rest. Phase 6: the
@@ -201,6 +290,53 @@ class TestProfile(unittest.TestCase):
     def test_compose_skips_unknown_roles(self):
         pairs = profile.compose(self.rigify, {"head": "Head"}, profile.FROM_MODEL)
         self.assertEqual(pairs, [BonePair("Head", "head", "REST_OFFSET", False, pivot="ORG-spine.006")])
+
+    def smpl(self, fingers=False):
+        """A rig like SMPL: no fingers unless asked, read = write"""
+        roles_ = ["hips", "spine", "head"] + [f"{r}.{s}" for s in "LR" for r in
+                                               ("shoulder", "upper_arm", "forearm", "hand", "thigh", "shin", "foot")]
+        if fingers:
+            roles_ += ["middle_1.L", "middle_2.L", "middle_3.L"]
+        return profile.RigProfile(roles=[profile.RoleBinding(r, read_bone=f"rig_{r}", write_bone=f"rig_{r}")
+                                         for r in roles_])
+
+    def test_compose_limbs(self):
+        pairs = {p.source: p for p in profile.compose(self.smpl(), self.soma, profile.TO_MODEL)}
+        # The bone and the next joint's head on each side (the rig's first)
+        self.assertEqual(pairs["rig_thigh.L"].limb, (("rig_thigh.L", "rig_shin.L"), ("LeftLeg", "LeftShin")))
+        self.assertEqual(pairs["rig_shoulder.R"].limb,
+                         (("rig_shoulder.R", "rig_upper_arm.R"), ("RightShoulder", "RightArm")))
+        # A hand without fingers: its forearm's direction
+        self.assertEqual(pairs["rig_hand.L"].limb, (("rig_forearm.L", "rig_hand.L"), ("LeftForeArm", "LeftHand")))
+        # Copying the rotation from rest: no limb
+        self.assertIsNone(pairs["rig_foot.L"].limb)
+        # Toes in Roll mode (Rigify's preset): the foot's direction isn't theirs, they have no limb
+        rig = self.smpl()
+        rig.roles.append(profile.RoleBinding("toes.L", read_bone="rig_toes.L", offset_mode="ROLL"))
+        toes = {p.source: p for p in profile.compose(rig, self.soma, profile.TO_MODEL)}["rig_toes.L"]
+        self.assertIsNone(toes.limb)
+        self.assertIsNone(pairs["rig_hips"].limb)
+        # The other way round, the model's first
+        pairs = {p.target: p for p in profile.compose(self.smpl(), self.soma, profile.FROM_MODEL)}
+        self.assertEqual(pairs["rig_shin.R"].limb, (("RightShin", "RightFoot"), ("rig_shin.R", "rig_foot.R")))
+
+    def test_compose_limbs_fingers(self):
+        from backends.shared.soma import FINGER_JOINT_MAP
+        rig = self.smpl(fingers=True)
+        pairs = {p.source: p for p in profile.compose(rig, self.soma, profile.TO_MODEL,
+                                                      rest_joint_map=FINGER_JOINT_MAP)}
+        # The hand to its middle finger's knuckle, when both skeletons have it
+        self.assertEqual(pairs["rig_hand.L"].limb[0], ("rig_hand.L", "rig_middle_1.L"))
+        self.assertEqual(pairs["rig_hand.L"].limb[1][1], FINGER_JOINT_MAP["middle_1.L"])
+        self.assertEqual(pairs["rig_hand.R"].limb[0], ("rig_forearm.R", "rig_hand.R"))
+        # Only in the rest joint map: the model's skeleton has the knuckle, the hand still points to it
+        pairs = {p.source: p for p in profile.compose(rig, self.soma, profile.TO_MODEL)}
+        self.assertEqual(pairs["rig_hand.L"].limb[0], ("rig_forearm.L", "rig_hand.L"))
+        # A finger's last bone: from the bone before
+        joints = {**self.soma, **FINGER_JOINT_MAP}
+        pairs = {p.source: p for p in profile.compose(rig, joints, profile.TO_MODEL)}
+        self.assertEqual(pairs["rig_middle_3.L"].limb[0], ("rig_middle_2.L", "rig_middle_3.L"))
+        self.assertEqual(pairs["rig_middle_1.L"].limb[0], ("rig_middle_1.L", "rig_middle_2.L"))
 
     def test_rigify_limbs(self):
         self.assertEqual(len(self.rigify.limbs), 4)

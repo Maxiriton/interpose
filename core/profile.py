@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .retarget.pairs import BonePair, OFFSET_MODES
-from .roles import PALM_KNUCKLES, SIDES, get_role, is_finger_role
+from .roles import PALM_KNUCKLES, SIDES, get_role, is_finger_role, limb_neighbours
 
 PROFILE_FORMAT = "interpose.rig_profile"
 LEGACY_PROFILE_FORMATS = ("retargetor.rig_profile",)  # written before the add-on was renamed
@@ -236,6 +236,33 @@ def _palm(profile, binding, joints, direction):
     return (tuple(rig), tuple(model)) if direction == TO_MODEL else (tuple(model), tuple(rig))
 
 
+def limb(profile, binding, joints, direction):
+    """BonePair.limb of a ROLL binding: on each skeleton, the bones whose heads give its limb's direction (the rig's
+    read bones). Its own and the next joint's along the limb (core.roles.limb_neighbours) when both skeletons have
+    it, else, the previous joint's and its own (a hand without fingers, a finger's end); None without either, or for a
+    REST_OFFSET binding. joints: {role id: model joint}."""
+    if binding.offset_mode != "ROLL" or not binding.read_bone or not joints.get(binding.role):
+        return None
+    own = (binding.read_bone, joints[binding.role])
+
+    def bones(role):
+        found = profile.binding(role) if role else None
+        if found is None or not found.read_bone or not joints.get(role):
+            return None
+        return found.read_bone, joints[role]
+
+    previous, following = limb_neighbours(binding.role)
+    after = bones(following)
+    if after is not None:
+        rig, model = (own[0], after[0]), (own[1], after[1])
+    else:
+        before = bones(previous)
+        if before is None:
+            return None
+        rig, model = (before[0], own[0]), (before[1], own[1])
+    return (rig, model) if direction == TO_MODEL else (model, rig)
+
+
 def compose(profile, joint_map, direction, backend=None, rest_joint_map=None):
     """Bone pairs for one direction, from a rig profile and a backend's {role id: joint name} map.
 
@@ -243,7 +270,8 @@ def compose(profile, joint_map, direction, backend=None, rest_joint_map=None):
     corrections recorded for `backend`, and the read bone as pivot when it isn't the control. Roles without a bone on the rig side, or unknown to the backend,
     are skipped. Offset mode and Use Translation come from the profile in both directions. A hand whose index and
     little finger are mapped on both skeletons (in joint_map, or in rest_joint_map: joints the model's skeleton has
-    but doesn't move) is turned by its palm (BonePair.palm).
+    but doesn't move) is turned by its palm (BonePair.palm). A ROLL pair knows its limb on both skeletons
+    (BonePair.limb, limb()), for the bones that don't lie along theirs.
     """
     if direction not in (TO_MODEL, FROM_MODEL):
         raise ValueError(f"Unknown direction '{direction}' (expected {TO_MODEL} or {FROM_MODEL}).")
@@ -255,15 +283,16 @@ def compose(profile, joint_map, direction, backend=None, rest_joint_map=None):
         if not joint:
             continue
         palm = _palm(profile, binding, known, direction)
+        limb_bones = limb(profile, binding, known, direction)
         if direction == TO_MODEL:
             if binding.read_bone:
                 pairs.append(BonePair(binding.read_bone, joint, binding.offset_mode, binding.use_translation,
-                                      palm=palm))
+                                      palm=palm, limb=limb_bones))
         elif binding.write_bone:
             correction = binding.corrections.get(backend) if backend else None
             # The joint's head matches the read bone's head on the rig, not necessarily the control's
             # The joint matches the read bone on the rig, not necessarily the control (its head, its orientation)
             pivot = binding.read_bone if binding.read_bone and binding.read_bone != binding.write_bone else ""
             pairs.append(BonePair(joint, binding.write_bone, binding.offset_mode, binding.use_translation,
-                                  correction, pivot, palm))
+                                  correction, pivot, palm, limb_bones))
     return pairs
