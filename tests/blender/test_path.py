@@ -224,6 +224,17 @@ def main():
     checks.check(bpy.ops.interpose.path_remove() == {'FINISHED'} and len(state.path_points) == 2, "Remove Waypoint")
     checks.check(bpy.ops.interpose.path_refresh() == {'FINISHED'}, "Refresh Key Poses")
     checks.check(draw_panel(ui.INTERPOSE_PT_PathPanel) == [], "Path panel draws")
+    fps = scene.render.fps / scene.render.fps_base
+    checks.check(path_track.path_conflicts(state, fps) == [], "no waypoint conflicting with a key pose")
+    # A waypoint 2 frames before the key pose on frame 61, a metre away from it: the key pose wins, the panel says so
+    saved = path_track.read_waypoints(state)
+    key_61 = path_track.recorded_roots(state)[1][61]
+    path_track.write_waypoints(state, saved + [Waypoint(59, key_61[0] + 1.0, key_61[1])])
+    conflicts = path_track.path_conflicts(state, fps)
+    checks.check(len(conflicts) == 1 and "frame 59" in conflicts[0] and "key pose on frame 61" in conflicts[0],
+                 f"a waypoint conflicting with a key pose is reported ({conflicts})")
+    checks.check(draw_panel(ui.INTERPOSE_PT_PathPanel) == [], "Path panel draws, with the conflict")
+    path_track.write_waypoints(state, saved)
     # Shown with the character's option and the viewport's overlays (a 3D viewport of the file's screens)
     from types import SimpleNamespace
     space = next(s for screen in bpy.data.screens for area in screen.areas for s in area.spaces if s.type == 'VIEW_3D')

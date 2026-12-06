@@ -289,22 +289,43 @@ def refresh_roots(context, rig):
     return True
 
 
-def display_path(state, fps=None):
-    """The path as it will be followed, for drawing: (frames, positions (n, 2)) through the recorded start and key
-    poses (recorded_roots), or from the first waypoint when the start isn't recorded; None without a waypoint"""
+def display_anchors(state):
+    """(anchors (core.path.path_anchors) or None, waypoints) of the path as it will be followed: through the
+    recorded start and key poses (recorded_roots), or from the first waypoint when the start isn't recorded"""
     waypoints = read_waypoints(state)
     if not waypoints:
-        return None
+        return None, waypoints
     start, keys, positions = recorded_roots(state)
     if start is None or start not in positions or start >= waypoints[-1].frame:
         start, start_position = waypoints[0].frame, (waypoints[0].x, waypoints[0].y)
         keys = {f: p for f, p in keys.items() if f > start}
     else:
         start_position = positions[start]
-    anchors = core_path.path_anchors(waypoints, start, start_position, waypoints[-1].frame, keys)
+    return core_path.path_anchors(waypoints, start, start_position, waypoints[-1].frame, keys), waypoints
+
+
+def display_path(state, fps=None):
+    """The path as it will be followed, for drawing: (frames, positions (n, 2)) through its anchors
+    (display_anchors); None without a waypoint"""
+    anchors, waypoints = display_anchors(state)
+    if not waypoints:
+        return None
     if anchors is None:
         return [waypoints[0].frame], [(waypoints[0].x, waypoints[0].y)]
     return core_path.dense_path(anchors)
+
+
+def path_conflicts(state, fps):
+    """The waypoints the character can't reach from the key pose next to them, or from where it starts
+    (core.path.Conflict): the key pose wins, the path hooks through it. Messages for the interface."""
+    anchors, waypoints = display_anchors(state)
+    _start, keys, _positions = recorded_roots(state)
+    messages = []
+    for c in core_path.anchor_conflicts(anchors, [p.frame for p in waypoints], fps):
+        what = f"the key pose on frame {c.other}" if c.other in keys else f"where the character is on frame {c.other}"
+        messages.append(f"The waypoint on frame {c.waypoint} is {c.distance:.2f} m from {what}: {c.speed:.0f} m/s "
+                        "to go from one to the other. The key pose wins: move the waypoint, or its frame.")
+    return messages
 
 
 def tag_redraw():

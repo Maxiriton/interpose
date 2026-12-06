@@ -425,6 +425,10 @@ class INTERPOSE_PT_PathPanel(Panel):
         col.operator("interpose.path_remove", text="", icon='REMOVE')
         col.separator()
         col.operator("interpose.path_clear", text="", icon='X')
+        from . import path_track
+        scene = context.scene
+        for message in path_track.path_conflicts(state, scene.render.fps / scene.render.fps_base):
+            _wrapped(layout.box(), message, 'ERROR')
         layout.operator("interpose.path_from_root", icon='OUTLINER_DATA_ARMATURE')
         layout.operator("interpose.path_refresh", icon='FILE_REFRESH')
 
