@@ -13,11 +13,11 @@ IK foot follows the FK pose on the frames written next to it (the roll isn't tak
 and the key pose stays (an FK control that is an IK control too, CloudRig's FK toe, keeps the user's key).
 Checks: chosen as the character, the rig sets itself up; the rig check finds no error; two key poses made with the
 rig's own controls (an IK hand moved where the limb is in IK, else the FK controls turned), then Generate
-In-betweens with the interpolation backend: the key poses stay (the fingers too, the hands turned by their palms),
-the motion goes between them. The fingers: keyed as they are on the key pose before the last and curled on a new
-one after the last, the body holding still from the last, they follow the hand (measured against Blender's
-interpolation of the same keys). With Kimodo's Python: the prompt alone, 2 s, the character walks; its feet and
-palms turn like the model's.
+In-betweens with the interpolation backend: the key poses stay (their bones turned as they were, the fingers too, the
+hands turned by their palms), the motion goes between them. The fingers: keyed as they are on the key pose before
+the last and curled on a new one after the last, the body holding still from the last, they follow the hand
+(measured against Blender's interpolation of the same keys). With Kimodo's Python: the prompt alone, 2 s, the
+character walks; its feet and palms turn like the model's.
 """
 import math
 import os
@@ -265,6 +265,25 @@ def read_points(rig, profile, frames, fingers=False):
     return result
 
 
+def read_turns(rig, profile, frames):
+    """{frame: {read bone: world orientation}}: the body roles' read bones"""
+    from interpose.core.roles import is_finger_role
+    scene = bpy.context.scene
+    names = [b.read_bone for b in profile.roles if b.read_bone and not is_finger_role(b.role)]
+    result = {}
+    for frame in frames:
+        scene.frame_set(frame)
+        result[frame] = {n: (rig.matrix_world @ rig.pose.bones[n].matrix).to_quaternion() for n in names}
+    return result
+
+
+def turn_deg(a, b):
+    """Degrees between two orientations, from the vector part of their difference (its acos(w) reads 0.04 degrees off
+    for a difference in the last bit of a float32 w)"""
+    d = a.rotation_difference(b)
+    return math.degrees(2.0 * math.atan2(Vector((d.x, d.y, d.z)).length, abs(d.w)))
+
+
 def main():
     args = bootstrap.script_args()
     if "--fbx" in args:
@@ -303,6 +322,7 @@ def main():
     print(f"FINDING key poses made with {', '.join(posed)}")
     rolled = roll_key_pose(rig, rig_profile, rolls)
     before = read_points(rig, rig_profile, KEY_FRAMES)
+    before_turns = read_turns(rig, rig_profile, KEY_FRAMES)
     before_fingers = read_points(rig, rig_profile, KEY_FRAMES, fingers=True)
     halfway = (KEY_FRAMES[0] + KEY_FRAMES[1]) // 2
     scene.frame_set(KEY_FRAMES[0])
@@ -324,6 +344,13 @@ def main():
         moved = sorted(((after[frame][n] - p).length * 100, n) for n, p in before[frame].items())[-4:]
         print(f"FINDING frame {frame}: most moved " + ", ".join(f"{n} {d:.2f} cm" for d, n in reversed(moved)))
     checks.below(worst, 1.0, "the key poses stay (cm)")
+    # Their bones turn back as they were: a Roll bone's roll measured on the bones' X axes turned the limbs of a rig
+    # whose rest pose isn't the model's (the A-pose Mixamo skeleton's forearms 17 degrees, Rigify's 1.9), which the
+    # heads don't show
+    after_turns = read_turns(rig, rig_profile, KEY_FRAMES)
+    turned = max((turn_deg(q, after_turns[f][n]), f, n) for f in KEY_FRAMES for n, q in before_turns[f].items())
+    print(f"FINDING the key poses' bones turned {turned[0]:.4f} deg at most ({turned[2]} on frame {turned[1]})")
+    checks.below(turned[0], 0.01, "the key poses' bones turn back as they were, worst (deg)")
     # The fingers, not keyed, turn with the hand: they show how far its roll is from the key pose's. Turned by its
     # palm, the hand's roll comes back from the model as it went; measured on the bones' X axes, a rest pose far from
     # the model's (an A-pose) turned it on the key poses (19 degrees on a Mixamo skeleton)

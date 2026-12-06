@@ -4,17 +4,20 @@ Run from the repository root with Blender's Python (tests/run_tests.py does it),
     <blender>/5.2/python/bin/python.exe -I -m unittest discover -s tests/unit
 """
 import json
+import math
 import os
 import sys
 import unittest
+
+import numpy as np
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from backends.kimodo.joints import JOINT_MAP  # noqa: E402
-from core import motion, profile, roles  # noqa: E402
-from core.retarget.pairs import BonePair, target_map  # noqa: E402
+from core import motion, profile, quat, roles  # noqa: E402
+from core.retarget.pairs import BonePair, rest_roll, target_map  # noqa: E402
 
 PRESETS = os.path.join(REPO, "presets")
 
@@ -38,6 +41,87 @@ class TestPairs(unittest.TestCase):
             BonePair("a", "A", offset_mode="TWIST")
         with self.assertRaises(ValueError):
             BonePair("a", "A", correction=(1.0, 0.0, 0.0))
+
+
+
+def _turn(axis, angle):
+    """The rotation of `angle` radians about `axis` (w, x, y, z)"""
+    axis = np.asarray(axis, dtype=np.float64)
+    return quat.from_axis_angle(axis / np.linalg.norm(axis) * angle)
+
+
+def _random_rotations(count, seed):
+    return quat.normalize(np.random.default_rng(seed).normal(size=(count, 4)))
+
+
+def _x_axis_roll(source, target):
+    """The roll as it was measured before: the source's X axis in the target's rest frame, its angle around Y"""
+    x = quat.rotate(quat.conjugate(target), quat.rotate(source, (1.0, 0.0, 0.0)))
+    return math.atan2(x[2], x[0])
+
+
+class TestRestRoll(unittest.TestCase):
+    """A ROLL pair's roll: the twist left once the target's rest direction is swung onto the source's"""
+
+    def assert_angle(self, a, b):
+        self.assertAlmostEqual(math.remainder(a - b, 2.0 * math.pi), 0.0, places=9)
+
+    def assert_same_rotation(self, a, b):
+        self.assertAlmostEqual(abs(float(np.dot(a, b))), 1.0, places=9)
+
+    def test_same_direction(self):
+        # The target's rest is the source's turned about Y: that turn, which the X axes measured too
+        for source in _random_rotations(5, 1):
+            for angle in (0.0, 0.4, -2.0, 3.0):
+                target = quat.multiply(source, _turn((0.0, 1.0, 0.0), angle))
+                self.assert_angle(rest_roll(source, target), angle)
+                self.assert_angle(_x_axis_roll(source, target), angle)
+
+    def test_shortest_swing(self):
+        # The source at rest gives the target its rest swung by the shortest rotation onto the source's direction
+        for source, target in zip(_random_rotations(20, 2), _random_rotations(20, 3)):
+            written = quat.multiply(source, _turn((0.0, 1.0, 0.0), rest_roll(source, target)))
+            a, b = quat.rotate(target, (0.0, 1.0, 0.0)), quat.rotate(source, (0.0, 1.0, 0.0))
+            swing = _turn(np.cross(a, b), math.acos(float(np.clip(np.dot(a, b), -1.0, 1.0))))
+            self.assert_same_rotation(written, quat.multiply(swing, target))
+
+    def test_round_trip(self):
+        # The reverse pair's roll is the opposite: a pose taken to the other skeleton and back comes back as it went
+        for source, target, pose in zip(_random_rotations(20, 4), _random_rotations(20, 5), _random_rotations(20, 6)):
+            there, back = rest_roll(source, target), rest_roll(target, source)
+            self.assert_angle(back, -there)
+            other = quat.multiply(pose, _turn((0.0, 1.0, 0.0), there))
+            self.assert_same_rotation(quat.multiply(other, _turn((0.0, 1.0, 0.0), back)), pose)
+
+    def test_bone_roll_does_not_matter(self):
+        # A bone rolled at rest (its X axis elsewhere around Y) changes the roll by as much: the written pose stays
+        for source, target in zip(_random_rotations(10, 7), _random_rotations(10, 8)):
+            roll = rest_roll(source, target)
+            for a, b in ((0.3, 0.0), (0.0, -1.1), (2.0, 0.7)):
+                rolled = rest_roll(quat.multiply(source, _turn((0.0, 1.0, 0.0), a)),
+                                   quat.multiply(target, _turn((0.0, 1.0, 0.0), b)))
+                self.assert_angle(rolled, roll - a + b)
+
+    def test_a_pose(self):
+        # The model's left arm along +X, its X axis 30 degrees around it; the rig's lowered 45 degrees (the shortest
+        # swing about the front-back axis), its own X axis 50 degrees further: the roll is those 50 degrees both
+        # ways. Measured on the X axes, the two directions' rolls didn't cancel: the arm came back turned.
+        model = quat.multiply(_turn((0.0, 0.0, 1.0), -math.pi / 2.0), _turn((0.0, 1.0, 0.0), math.radians(30.0)))
+        rig = quat.multiply(quat.multiply(_turn((0.0, 1.0, 0.0), math.radians(45.0)), model),
+                            _turn((0.0, 1.0, 0.0), math.radians(50.0)))
+        self.assert_angle(rest_roll(model, rig), math.radians(50.0))
+        self.assert_angle(rest_roll(rig, model), math.radians(-50.0))
+        self.assertGreater(abs(math.remainder(_x_axis_roll(model, rig) + _x_axis_roll(rig, model), 2.0 * math.pi)),
+                           math.radians(1.0))
+
+    def test_opposite_directions(self):
+        # No shortest swing: the half turn about X, as the X axes measure it
+        source = _random_rotations(1, 9)[0]
+        for angle in (0.0, 0.5, -2.5):
+            half_turn = _turn((1.0, 0.0, 0.0), math.pi)
+            target = quat.multiply(source, quat.multiply(half_turn, _turn((0.0, 1.0, 0.0), angle)))
+            self.assert_angle(rest_roll(source, target), angle)
+            self.assert_angle(_x_axis_roll(source, target), angle)
 
 
 class TestRoles(unittest.TestCase):

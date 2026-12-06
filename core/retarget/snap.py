@@ -6,11 +6,9 @@ the translation scale and the frames. Nothing is read from the scene properties.
 Rest offsets (roll and rest rotation difference) are computed here from the two rest poses: they depend on
 both skeletons, so they are not stored.
 """
-import math
-
 from mathutils import Matrix, Quaternion, Vector
 
-from .pairs import palm_roll, target_map
+from .pairs import palm_roll, rest_roll, target_map
 from .rig_model import BlenderPoser
 
 
@@ -30,15 +28,11 @@ def rest_rotations(source_obj, target_obj, source_name, target_name):
 
 
 def rest_offsets(source_obj, target_obj, source_name, target_name):
-    """(roll offset in radians, rest offset Quaternion) of a pair, from the rest poses of its two bones."""
+    """(roll offset in radians, rest offset Quaternion) of a pair, from the rest poses of its two bones. The roll:
+    the twist about the target's Y axis once its rest direction is swung onto the source's (pairs.rest_roll)."""
     q_src, q_tgt = rest_rotations(source_obj, target_obj, source_name, target_name)
-
-    # Roll: angle around the target's local Y axis, from the source's X axis expressed in the target's local space
-    x_src_in_tgt_local = q_tgt.inverted() @ (q_src @ Vector((1.0, 0.0, 0.0)))
-    roll = math.atan2(x_src_in_tgt_local.z, x_src_in_tgt_local.x)
-
     # Rest offset: rotation difference between the two bones in their rest pose
-    return roll, q_src.rotation_difference(q_tgt)
+    return rest_roll(tuple(q_src), tuple(q_tgt)), q_src.rotation_difference(q_tgt)
 
 
 def palm_normal(obj, hand, knuckles):
@@ -164,7 +158,7 @@ class _ResolvedPair:
             # The target's rest orientation in the pivot's (armature space)
             self.pivot_relation = (self.pivot_bone.matrix_local.to_quaternion().inverted()
                                    @ self.tgt_pose_bone.bone.matrix_local.to_quaternion())
-        # A hand turned by its palm: the roll measured on the palms rather than on the bones' X axes
+        # A hand turned by its palm: the roll measured on the palms rather than on the bones (rest_roll)
         roll = pair_palm_roll(source_obj, target_obj, pair) if pair.offset_mode == 'ROLL' else None
         if roll is not None:
             if pair.pivot:

@@ -279,7 +279,7 @@ class TestPalm(unittest.TestCase):
                                                    ("ORG-f_index.01.L", "ORG-f_pinky.01.L")))
         # A model generating the fingers has them in its joint map
         self.assertIsNotNone(palms(self.profile(), core_profile.FROM_MODEL, {**joints, **knuckles})["hand_fk.L"])
-        # Without the model's knuckles, a pinky, or in Offset mode: the bones' X axes
+        # No palm without the model's knuckles or a pinky (the roll measured on the bones), nor in Offset mode
         self.assertIsNone(palms(self.profile(), core_profile.TO_MODEL)["ORG-hand.L"])
         self.assertIsNone(palms(self.profile(pinky=False), core_profile.TO_MODEL, rest=knuckles)["ORG-hand.L"])
         self.assertIsNone(palms(self.profile("REST_OFFSET"), core_profile.TO_MODEL, rest=knuckles)["ORG-hand.L"])
