@@ -38,6 +38,7 @@ def make_request(start=1, end=21):
 
 class TestInterpolation(unittest.TestCase):
     def test_skeleton_has_one_joint_per_role(self):
+        # The fingers' too, moved only when it generates them
         sk = skeleton()
         self.assertEqual(sorted(sk.names), sorted(r.id for r in roles.ROLES))
         self.assertEqual(sk.root, "hips")

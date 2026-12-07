@@ -45,6 +45,20 @@ class TestSchemes(unittest.TestCase):
         for prefix in ("", "mixamorig:", "mixamorig1:"):
             self.check_scheme("mixamo", prefix)
 
+    def test_fingers(self):
+        """Each finger found under the hand, by name: its metacarpal when the rig has one (SOMA's, UE5's), the end
+        bones left out"""
+        for scheme in ("mixamo", "soma_hands", "ue5", "vrm", "daz", "cc", "blender"):
+            detection = detect(bone_infos(humanoids.skeleton(scheme)))
+            fingers = {role for role in detection.matches if roles.is_finger_role(role)}
+            metacarpals = {role for role in fingers if role.split(".")[0].endswith("_0")}
+            self.assertEqual(len(fingers - metacarpals), 30, scheme)
+            self.assertEqual(len(metacarpals), 8 if scheme in ("soma_hands", "ue5", "blender") else 0, scheme)
+        detection = self.check_scheme("soma_hands")
+        self.assertEqual(detection.matches["index_0.L"].bone, "LeftHandIndex1")
+        self.assertEqual(detection.matches["index_3.R"].bone, "RightHandIndex4")
+        self.assertEqual(detection.matches["thumb_1.L"].bone, "LeftHandThumb1")
+
     def test_other_conventions(self):
         for scheme in ("ue5", "smpl", "vrm", "daz", "cc"):
             detection = self.check_scheme(scheme)

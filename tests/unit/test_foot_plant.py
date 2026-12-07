@@ -117,6 +117,18 @@ class TestHelpers(unittest.TestCase):
         y = quat.rotate(bone.orientation(turn), (0.0, 1.0, 0.0))
         np.testing.assert_allclose(y[0], quat.rotate(turn, fp._unit((0.0, 0.2, -1.0)))[0], atol=1e-9)
 
+    def test_roll_takes_limb_direction(self):
+        """ROLL on a bone not along its limb (SMPL's point up): the rig's limb takes the joint's limb direction, as
+        the retargeting writes it (pairs.roll_rotation between the limb frames)"""
+        from core.retarget.pairs import limb_swing, roll_rotation
+        model, rig = pointing(DOWN), pointing((0.0, 0.0, 1.0))
+        rig_limb = (0.0, -0.1, -1.0)
+        turn = roll_rotation(model, rig, limb_swing(model, DOWN), limb_swing(rig, rig_limb))
+        bone = fp.Bone("a", fp.ROLL, model, rig, turn=turn)
+        pose = turn_x([0.4])
+        limb = quat.rotate(bone.orientation(pose), quat.rotate(quat.conjugate(np.asarray(rig)), rig_limb))
+        np.testing.assert_allclose(fp._unit(limb)[0], quat.rotate(pose, DOWN)[0], atol=1e-9)
+
     def test_contacts(self):
         positions = np.zeros((20, 3))
         positions[:5, 1] = np.arange(5) * 0.1        # moving

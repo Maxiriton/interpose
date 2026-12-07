@@ -67,7 +67,8 @@ def main():
     view_layer.objects.active = rig
     scene.interpose_target = rig
     profile = rig.data.interpose_profile
-    checks.check(profile.source == profile_operators.DETECTED_SOURCE and len(profile.roles) == 22,
+    # 22 body roles (no upper neck) and 30 fingers' (no metacarpal)
+    checks.check(profile.source == profile_operators.DETECTED_SOURCE and len(profile.roles) == 52,
                  "a Mixamo skeleton is set up when chosen as the character")
     checks.check(not profile.use_controls, "its bones are read and written")
     hips = next(b for b in profile.to_core().roles if b.role == "hips")

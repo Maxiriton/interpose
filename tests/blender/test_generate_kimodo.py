@@ -110,7 +110,7 @@ def check_follows_model(checks, rig, frames, label):
     from interpose.backends.kimodo.joints import JOINT_MAP
     model = rig.interpose.model_armature
     profile = rig.data.interpose_profile.to_core()
-    limbs = [(b.read_bone, JOINT_MAP[b.role]) for b in profile.roles if b.offset_mode == 'ROLL']
+    limbs = [(b.read_bone, JOINT_MAP[b.role]) for b in profile.roles if b.offset_mode == 'ROLL' and b.role in JOINT_MAP]
     total = count = 0
     worst = 0.0
     lowest_toe = 1.0
@@ -563,6 +563,9 @@ def run_segment(checks, kimodo_python):
     checks.check(not changed, f"the keys outside segment 2 are unchanged ({len(changed)}: {changed[:3]})")
     motion_after = motion_snapshot(rig, range(1, 451))
     _ma, worst_angle, _md, worst_dist = compare(motion_before, motion_after, [(f, f) for f in outside])
+    moved = max(((motion_before[f][n][0] - motion_after[f][n][0]).length * 100, f, n)
+                for f in outside for n in motion_before[f])
+    print(f"FINDING outside segment 2, most moved: {moved[2]} on frame {moved[1]}, {moved[0]:.4f} cm")
     checks.below(worst_dist, 1e-3, "the motion outside segment 2 is unchanged, worst head (cm)")
     checks.below(worst_angle, 1e-3, "the motion outside segment 2 is unchanged, worst direction (deg)")
     mean_angle, _wa, mean_dist, _wd = compare(motion_before, motion_after, [(f, f) for f in range(151, 301)])

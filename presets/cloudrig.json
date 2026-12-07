@@ -178,6 +178,310 @@
             "offset_mode": "REST_OFFSET",
             "use_translation": false,
             "corrections": {}
+        },
+        {
+            "role": "thumb_1.L",
+            "read_bone": "Finger_Thumb1.L",
+            "write_bone": "FK-Finger_Thumb1.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_2.L",
+            "read_bone": "Finger_Thumb2.L",
+            "write_bone": "FK-Finger_Thumb2.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_3.L",
+            "read_bone": "Finger_Thumb3.L",
+            "write_bone": "FK-Finger_Thumb3.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_0.L",
+            "read_bone": "Finger_Index_Carpal.L",
+            "write_bone": "FK-Finger_Index_Carpal.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_1.L",
+            "read_bone": "Finger_Index1.L",
+            "write_bone": "FK-Finger_Index1.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_2.L",
+            "read_bone": "Finger_Index2.L",
+            "write_bone": "FK-Finger_Index2.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_3.L",
+            "read_bone": "Finger_Index3.L",
+            "write_bone": "FK-Finger_Index3.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_0.L",
+            "read_bone": "Finger_Middle_Carpal.L",
+            "write_bone": "FK-Finger_Middle_Carpal.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_1.L",
+            "read_bone": "Finger_Middle1.L",
+            "write_bone": "FK-Finger_Middle1.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_2.L",
+            "read_bone": "Finger_Middle2.L",
+            "write_bone": "FK-Finger_Middle2.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_3.L",
+            "read_bone": "Finger_Middle3.L",
+            "write_bone": "FK-Finger_Middle3.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_0.L",
+            "read_bone": "Finger_Ring_Carpal.L",
+            "write_bone": "FK-Finger_Ring_Carpal.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_1.L",
+            "read_bone": "Finger_Ring1.L",
+            "write_bone": "FK-Finger_Ring1.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_2.L",
+            "read_bone": "Finger_Ring2.L",
+            "write_bone": "FK-Finger_Ring2.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_3.L",
+            "read_bone": "Finger_Ring3.L",
+            "write_bone": "FK-Finger_Ring3.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_0.L",
+            "read_bone": "Finger_Pinky_Carpal.L",
+            "write_bone": "FK-Finger_Pinky_Carpal.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_1.L",
+            "read_bone": "Finger_Pinky1.L",
+            "write_bone": "FK-Finger_Pinky1.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_2.L",
+            "read_bone": "Finger_Pinky2.L",
+            "write_bone": "FK-Finger_Pinky2.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_3.L",
+            "read_bone": "Finger_Pinky3.L",
+            "write_bone": "FK-Finger_Pinky3.L",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_1.R",
+            "read_bone": "Finger_Thumb1.R",
+            "write_bone": "FK-Finger_Thumb1.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_2.R",
+            "read_bone": "Finger_Thumb2.R",
+            "write_bone": "FK-Finger_Thumb2.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_3.R",
+            "read_bone": "Finger_Thumb3.R",
+            "write_bone": "FK-Finger_Thumb3.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_0.R",
+            "read_bone": "Finger_Index_Carpal.R",
+            "write_bone": "FK-Finger_Index_Carpal.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_1.R",
+            "read_bone": "Finger_Index1.R",
+            "write_bone": "FK-Finger_Index1.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_2.R",
+            "read_bone": "Finger_Index2.R",
+            "write_bone": "FK-Finger_Index2.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_3.R",
+            "read_bone": "Finger_Index3.R",
+            "write_bone": "FK-Finger_Index3.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_0.R",
+            "read_bone": "Finger_Middle_Carpal.R",
+            "write_bone": "FK-Finger_Middle_Carpal.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_1.R",
+            "read_bone": "Finger_Middle1.R",
+            "write_bone": "FK-Finger_Middle1.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_2.R",
+            "read_bone": "Finger_Middle2.R",
+            "write_bone": "FK-Finger_Middle2.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_3.R",
+            "read_bone": "Finger_Middle3.R",
+            "write_bone": "FK-Finger_Middle3.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_0.R",
+            "read_bone": "Finger_Ring_Carpal.R",
+            "write_bone": "FK-Finger_Ring_Carpal.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_1.R",
+            "read_bone": "Finger_Ring1.R",
+            "write_bone": "FK-Finger_Ring1.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_2.R",
+            "read_bone": "Finger_Ring2.R",
+            "write_bone": "FK-Finger_Ring2.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_3.R",
+            "read_bone": "Finger_Ring3.R",
+            "write_bone": "FK-Finger_Ring3.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_0.R",
+            "read_bone": "Finger_Pinky_Carpal.R",
+            "write_bone": "FK-Finger_Pinky_Carpal.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_1.R",
+            "read_bone": "Finger_Pinky1.R",
+            "write_bone": "FK-Finger_Pinky1.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_2.R",
+            "read_bone": "Finger_Pinky2.R",
+            "write_bone": "FK-Finger_Pinky2.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_3.R",
+            "read_bone": "Finger_Pinky3.R",
+            "write_bone": "FK-Finger_Pinky3.R",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
         }
     ],
     "limbs": [

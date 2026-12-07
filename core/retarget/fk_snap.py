@@ -457,9 +457,11 @@ CONVERGED = 1e-6
 
 
 def _angle(a, b):
-    """The angle between two rotations (quaternions), whatever their signs"""
-    angle = a.rotation_difference(b).angle
-    return min(angle, 2.0 * math.pi - angle)
+    """The angle between two rotations (quaternions), whatever their signs. From the difference's vector part: its
+    2 acos(w), in float32, reads 0 or at least 0.04 degrees, so a control could be found closer after being placed
+    again when nothing had moved (Rigify's upper_arm_ik, whose twist its IK chain sets)"""
+    d = a.rotation_difference(b)
+    return 2.0 * math.atan2(math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z), abs(d.w))
 
 
 def _place_error(pb, wanted, position_only):

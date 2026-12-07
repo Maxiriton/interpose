@@ -178,6 +178,310 @@
             "offset_mode": "REST_OFFSET",
             "use_translation": false,
             "corrections": {}
+        },
+        {
+            "role": "thumb_1.L",
+            "read_bone": "thumb1.l",
+            "write_bone": "c_thumb1.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_2.L",
+            "read_bone": "c_thumb2.l",
+            "write_bone": "c_thumb2.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_3.L",
+            "read_bone": "c_thumb3.l",
+            "write_bone": "c_thumb3.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_0.L",
+            "read_bone": "c_index1_base.l",
+            "write_bone": "c_index1_base.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_1.L",
+            "read_bone": "index1.l",
+            "write_bone": "c_index1.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_2.L",
+            "read_bone": "c_index2.l",
+            "write_bone": "c_index2.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_3.L",
+            "read_bone": "c_index3.l",
+            "write_bone": "c_index3.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_0.L",
+            "read_bone": "c_middle1_base.l",
+            "write_bone": "c_middle1_base.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_1.L",
+            "read_bone": "middle1.l",
+            "write_bone": "c_middle1.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_2.L",
+            "read_bone": "c_middle2.l",
+            "write_bone": "c_middle2.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_3.L",
+            "read_bone": "c_middle3.l",
+            "write_bone": "c_middle3.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_0.L",
+            "read_bone": "c_ring1_base.l",
+            "write_bone": "c_ring1_base.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_1.L",
+            "read_bone": "ring1.l",
+            "write_bone": "c_ring1.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_2.L",
+            "read_bone": "c_ring2.l",
+            "write_bone": "c_ring2.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_3.L",
+            "read_bone": "c_ring3.l",
+            "write_bone": "c_ring3.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_0.L",
+            "read_bone": "c_pinky1_base.l",
+            "write_bone": "c_pinky1_base.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_1.L",
+            "read_bone": "pinky1.l",
+            "write_bone": "c_pinky1.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_2.L",
+            "read_bone": "c_pinky2.l",
+            "write_bone": "c_pinky2.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_3.L",
+            "read_bone": "c_pinky3.l",
+            "write_bone": "c_pinky3.l",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_1.R",
+            "read_bone": "thumb1.r",
+            "write_bone": "c_thumb1.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_2.R",
+            "read_bone": "c_thumb2.r",
+            "write_bone": "c_thumb2.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "thumb_3.R",
+            "read_bone": "c_thumb3.r",
+            "write_bone": "c_thumb3.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_0.R",
+            "read_bone": "c_index1_base.r",
+            "write_bone": "c_index1_base.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_1.R",
+            "read_bone": "index1.r",
+            "write_bone": "c_index1.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_2.R",
+            "read_bone": "c_index2.r",
+            "write_bone": "c_index2.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "index_3.R",
+            "read_bone": "c_index3.r",
+            "write_bone": "c_index3.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_0.R",
+            "read_bone": "c_middle1_base.r",
+            "write_bone": "c_middle1_base.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_1.R",
+            "read_bone": "middle1.r",
+            "write_bone": "c_middle1.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_2.R",
+            "read_bone": "c_middle2.r",
+            "write_bone": "c_middle2.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "middle_3.R",
+            "read_bone": "c_middle3.r",
+            "write_bone": "c_middle3.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_0.R",
+            "read_bone": "c_ring1_base.r",
+            "write_bone": "c_ring1_base.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_1.R",
+            "read_bone": "ring1.r",
+            "write_bone": "c_ring1.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_2.R",
+            "read_bone": "c_ring2.r",
+            "write_bone": "c_ring2.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "ring_3.R",
+            "read_bone": "c_ring3.r",
+            "write_bone": "c_ring3.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_0.R",
+            "read_bone": "c_pinky1_base.r",
+            "write_bone": "c_pinky1_base.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_1.R",
+            "read_bone": "pinky1.r",
+            "write_bone": "c_pinky1.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_2.R",
+            "read_bone": "c_pinky2.r",
+            "write_bone": "c_pinky2.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
+        },
+        {
+            "role": "pinky_3.R",
+            "read_bone": "c_pinky3.r",
+            "write_bone": "c_pinky3.r",
+            "offset_mode": "ROLL",
+            "use_translation": false,
+            "corrections": {}
         }
     ],
     "limbs": [
@@ -393,5 +697,25 @@
                 ]
             ]
         }
-    ]
+    ],
+    "hand_controls": {
+        "L": [
+            "c_fist.l",
+            "c_thumb1_base.l",
+            "thumb_bend_all.l",
+            "index_bend_all.l",
+            "middle_bend_all.l",
+            "ring_bend_all.l",
+            "pinky_bend_all.l"
+        ],
+        "R": [
+            "c_fist.r",
+            "c_thumb1_base.r",
+            "thumb_bend_all.r",
+            "index_bend_all.r",
+            "middle_bend_all.r",
+            "ring_bend_all.r",
+            "pinky_bend_all.r"
+        ]
+    }
 }

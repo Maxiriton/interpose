@@ -6,11 +6,10 @@ the translation scale and the frames. Nothing is read from the scene properties.
 Rest offsets (roll and rest rotation difference) are computed here from the two rest poses: they depend on
 both skeletons, so they are not stored.
 """
-import math
-
 from mathutils import Matrix, Quaternion, Vector
 
-from .pairs import target_map
+from .pairs import (IDENTITY_QUATERNION, in_limb_frame, limb_swing, palm_roll, rest_roll, roll_rotation,
+                    target_map)
 from .rig_model import BlenderPoser
 
 
@@ -29,16 +28,70 @@ def rest_rotations(source_obj, target_obj, source_name, target_name):
     return q_src, q_tgt
 
 
-def rest_offsets(source_obj, target_obj, source_name, target_name):
-    """(roll offset in radians, rest offset Quaternion) of a pair, from the rest poses of its two bones."""
+def rest_offset(source_obj, target_obj, source_name, target_name):
+    """A REST_OFFSET pair's offset (Quaternion): the rotation difference between its two bones at rest. A ROLL pair's
+    rotation: pair_rotation."""
     q_src, q_tgt = rest_rotations(source_obj, target_obj, source_name, target_name)
+    return q_src.rotation_difference(q_tgt)
 
-    # Roll: angle around the target's local Y axis, from the source's X axis expressed in the target's local space
-    x_src_in_tgt_local = q_tgt.inverted() @ (q_src @ Vector((1.0, 0.0, 0.0)))
-    roll = math.atan2(x_src_in_tgt_local.z, x_src_in_tgt_local.x)
 
-    # Rest offset: rotation difference between the two bones in their rest pose
-    return roll, q_src.rotation_difference(q_tgt)
+def limb_direction(obj, names):
+    """World direction from the rest head of the first bone to the second's, or None if one doesn't exist"""
+    bones = [obj.data.bones.get(name) for name in names]
+    if any(bone is None for bone in bones):
+        return None
+    return obj.matrix_world @ bones[1].head_local - obj.matrix_world @ bones[0].head_local
+
+
+def limb_swings(source_obj, target_obj, q_src, q_tgt, limb):
+    """(source swing, target swing) Quaternions of a pair whose bones have world rest orientations q_src, q_tgt
+    (pairs.limb_swing): the identity for a bone along its limb, without limb, or with a limb bone missing"""
+    identity = Quaternion(IDENTITY_QUATERNION)
+    if not limb:
+        return identity, identity
+    swings = []
+    for obj, rest, names in ((source_obj, q_src, limb[0]), (target_obj, q_tgt, limb[1])):
+        direction = limb_direction(obj, names)
+        swings.append(identity if direction is None else Quaternion(limb_swing(tuple(rest), tuple(direction))))
+    return tuple(swings)
+
+
+def pair_rotation(source_obj, target_obj, source_name, target_name, limb=None, roll=None):
+    """(roll Quaternion, roll in radians) of a ROLL pair from source_name to target_name: the rotation applied in the
+    target's frame after it takes the source's orientation (pairs.roll_rotation, between the limb frames), and the
+    roll about the limb frames' Y. roll: the roll measured otherwise (a palm's, pair_palm_roll)."""
+    q_src, q_tgt = rest_rotations(source_obj, target_obj, source_name, target_name)
+    s_src, s_tgt = limb_swings(source_obj, target_obj, q_src, q_tgt, limb)
+    if roll is None:
+        roll = rest_roll(tuple(q_src @ s_src), tuple(q_tgt @ s_tgt))
+    return Quaternion(roll_rotation(tuple(q_src), tuple(q_tgt), tuple(s_src), tuple(s_tgt), roll)), roll
+
+
+def palm_normal(obj, hand, knuckles):
+    """The palm's normal in the hand bone's rest frame (x, y, z): from the hand's head to the heads of its knuckles
+    (index, pinky; BonePair.palm), at rest. None if a bone doesn't exist."""
+    bones = obj.data.bones
+    found = [bones.get(name) for name in (hand, *knuckles)]
+    if any(bone is None for bone in found):
+        return None
+    head = found[0].head_local
+    normal = (found[1].head_local - head).cross(found[2].head_local - head)
+    return tuple(found[0].matrix_local.to_quaternion().inverted() @ normal)
+
+
+def pair_palm_roll(source_obj, target_obj, pair):
+    """The roll of a hand pair measured on the palms (pairs.palm_roll) in the hands' limb frames, the target's side
+    read on its pivot when it has one; None without a palm, or a knuckle missing"""
+    if not pair.palm:
+        return None
+    target_name = pair.pivot or pair.target
+    source = palm_normal(source_obj, pair.source, pair.palm[0])
+    target = palm_normal(target_obj, target_name, pair.palm[1])
+    if source is None or target is None:
+        return None
+    q_src, q_tgt = rest_rotations(source_obj, target_obj, pair.source, target_name)
+    s_src, s_tgt = limb_swings(source_obj, target_obj, q_src, q_tgt, pair.limb)
+    return palm_roll(in_limb_frame(tuple(s_src), source), in_limb_frame(tuple(s_tgt), target))
 
 
 def compute_translation_scale(source_obj, target_obj, pairs):
@@ -115,8 +168,9 @@ def _same_matrix(a, b, tolerance=1e-6):
 
 class _ResolvedPair:
     """A BonePair with its pose bones and rest offsets looked up once."""
-    __slots__ = ("pair", "src_pose_bone", "tgt_pose_bone", "roll", "rest_offset", "correction", "rotation_mode",
-                 "pivot_bone", "pivot_pose_bone", "pivot_offset", "pivot_roll", "pivot_relation")
+    __slots__ = ("pair", "src_pose_bone", "tgt_pose_bone", "roll", "turn", "rest_offset", "correction",
+                 "rotation_mode", "pivot_bone", "pivot_pose_bone", "pivot_offset", "pivot_roll", "pivot_turn",
+                 "pivot_relation")
 
     def __init__(self, source_obj, target_obj, pair):
         self.pair = pair
@@ -126,20 +180,35 @@ class _ResolvedPair:
         self.tgt_pose_bone = target_obj.pose.bones.get(pair.target)
         if self.tgt_pose_bone is None:
             raise KeyError(f"The target bone '{pair.target}' does not exist in the armature '{target_obj.name}'.")
-        self.roll, self.rest_offset = rest_offsets(source_obj, target_obj, pair.source, pair.target)
+        self.rest_offset = rest_offset(source_obj, target_obj, pair.source, pair.target)
+        # A ROLL pair: the roll about Y between the limb frames (the bones' own when they lie along their limbs), and
+        # the rotation it makes in the target's frame (pair_rotation)
+        self.turn, self.roll = pair_rotation(source_obj, target_obj, pair.source, pair.target, pair.limb)
         self.correction = Quaternion(pair.correction) if pair.correction is not None else None
         # The target keeps its rotation mode (Rigify's shoulders are in Euler, for example)
         self.rotation_mode = self.tgt_pose_bone.rotation_mode
         self.pivot_bone = self.pivot_pose_bone = self.pivot_offset = self.pivot_roll = self.pivot_relation = None
+        self.pivot_turn = None
         if pair.pivot:
             self.pivot_bone = target_obj.data.bones.get(pair.pivot)
             if self.pivot_bone is None:
                 raise KeyError(f"The pivot bone '{pair.pivot}' does not exist in the armature '{target_obj.name}'.")
             self.pivot_pose_bone = target_obj.pose.bones[pair.pivot]
-            self.pivot_roll, self.pivot_offset = rest_offsets(source_obj, target_obj, pair.source, pair.pivot)
+            self.pivot_offset = rest_offset(source_obj, target_obj, pair.source, pair.pivot)
+            self.pivot_turn, self.pivot_roll = pair_rotation(source_obj, target_obj, pair.source, pair.pivot,
+                                                             pair.limb)
             # The target's rest orientation in the pivot's (armature space)
             self.pivot_relation = (self.pivot_bone.matrix_local.to_quaternion().inverted()
                                    @ self.tgt_pose_bone.bone.matrix_local.to_quaternion())
+        # A hand turned by its palm: the roll measured on the palms rather than on the bones (rest_roll)
+        roll = pair_palm_roll(source_obj, target_obj, pair) if pair.offset_mode == 'ROLL' else None
+        if roll is not None:
+            if pair.pivot:
+                self.pivot_turn, self.pivot_roll = pair_rotation(source_obj, target_obj, pair.source, pair.pivot,
+                                                                 pair.limb, roll)
+            else:
+                self.turn, self.roll = pair_rotation(source_obj, target_obj, pair.source, pair.target, pair.limb,
+                                                     roll)
 
 
 class Retargeter:
@@ -246,7 +315,8 @@ class Retargeter:
         # is turned so the pivot gets the source's rotation with their rest offset, keeping how the pivot sits under
         # the control now. The controls between them may be posed (Rigify's hips control, Auto-Rig Pro's c_root):
         # their pose stays and isn't counted twice. At rest this is the target's own rest offset.
-        # ROLL: the pivot takes the source's direction (and its roll), the control follows with their rest offset
+        # ROLL: the pivot takes the source's direction (and its roll; its limb's when it doesn't lie along it), the
+        # control follows with their rest offset
         # (Auto-Rig Pro's and CloudRig's FK foot controls lie flat, their feet don't). Not translated, REST_OFFSET
         # needs nothing more: the target's own rest offset is the pivot's composed with theirs.
         through_pivot = False
@@ -257,8 +327,7 @@ class Retargeter:
                 rotation = rotation @ resolved.pivot_offset @ relation
                 through_pivot = True
             elif pair.offset_mode == 'ROLL':
-                rotation = (rotation @ Quaternion(Vector((0.0, 1.0, 0.0)), resolved.pivot_roll)
-                            @ resolved.pivot_relation)
+                rotation = rotation @ resolved.pivot_turn @ resolved.pivot_relation
                 through_pivot = True
 
         previous_euler = tgt_pose_bone.rotation_euler.copy()
@@ -269,7 +338,7 @@ class Retargeter:
 
         if add_roll and not through_pivot:
             if pair.offset_mode == 'ROLL':
-                q_rot = q_rot @ Quaternion(Vector((0.0, 1.0, 0.0)), resolved.roll)
+                q_rot = q_rot @ resolved.turn
             elif pair.offset_mode == 'REST_OFFSET':
                 q_rot = q_rot @ resolved.rest_offset
 

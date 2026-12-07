@@ -22,6 +22,7 @@ from .core.retarget.fk_snap import (ik_offsets, ik_read_bones, key_ik_controls, 
                                     snap_fk_keys, snap_ik_keys)
 from .core.retarget.rig_model import RigModel, RigModelError
 from .core.retarget.snap import Retargeter, compute_translation_scale
+from .core.roles import is_finger_role
 from .core.skeleton import Skeleton
 from .core.skeleton_io import armature_backend, armature_skeleton, build_armature
 from .preferences import active_backend
@@ -195,6 +196,33 @@ def restore_switches(rig, saved, view_layer):
     view_layer.update()
 
 
+POSE_CHANNELS = ("location", "rotation_quaternion", "rotation_euler", "rotation_axis_angle", "scale")
+
+
+def save_channels(rig):
+    """Every pose bone's transform channels as they are, for restore_unanimated: {(bone, channel): values}"""
+    return {(pb.name, channel): tuple(getattr(pb, channel)) for pb in rig.pose.bones for channel in POSE_CHANNELS}
+
+
+def restore_unanimated(rig, saved):
+    """Put back as save_channels found them the transform channels no F-curve animates. A pose written through
+    matrices leaves float noise in the channels it doesn't key (a control's scale): kept, it would change the rig
+    on every frame, the motion outside a regenerated segment too (an IK leg almost straight turns 1e-7 into 0.01 cm)."""
+    animated = set()
+    for fc in bone_fcurves(rig):
+        name = _bone_name(fc.data_path)
+        if name is not None:
+            animated.add((name, fc.data_path.rsplit(".", 1)[-1], fc.array_index))
+    for (name, channel), values in saved.items():
+        pb = rig.pose.bones.get(name)
+        if pb is None:
+            continue
+        current = getattr(pb, channel)
+        for index, value in enumerate(values):
+            if (name, channel, index) not in animated and current[index] != value:
+                current[index] = value
+
+
 def user_keys_by_bone(rig, bones):
     """{bone: set of frames where it has a user key}"""
     return {bone: set(user_key_frames(rig, [bone])) for bone in bones}
@@ -223,13 +251,12 @@ def limb_keyed(limb, rig_profile, keyed):
 
 
 def find_key_frames(rig, rig_profile):
-    """The key poses: frames where a write control of the profile, or an IK control of one of its limbs, has a
-    user key (sorted, maybe empty). Raises ValueError if the profile has no control to write."""
-    controls = [b.write_bone for b in rig_profile.roles if b.write_bone]
-    if not controls:
+    """The key poses: frames where a body control of the profile (a body role's write control, an IK control of one
+    of its limbs) has a user key (sorted, maybe empty). The fingers' keys don't make key poses: the fingers are
+    in-betweened on their own (fingers.py). Raises ValueError if the profile has no body control to write."""
+    if not any(b.write_bone for b in rig_profile.roles if not is_finger_role(b.role)):
         raise ValueError(f"The rig profile of '{rig.name}' has no control to write: load a preset or map the roles.")
-    controls += [name for limb in rig_profile.limbs for name in limb.ik_controls]
-    return user_key_frames(rig, controls)
+    return user_key_frames(rig, rig_profile.body_controls())
 
 
 def generation_range(rig, rig_profile):
@@ -455,7 +482,8 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
     translation scale rig -> model, retargeting errors, core.path.GroundMap or None)."""
     scene, view_layer = context.scene, context.view_layer
     skeleton = armature_skeleton(model)
-    pairs = core_profile.compose(rig_profile, backend.joint_map, core_profile.TO_MODEL)
+    pairs = core_profile.compose(rig_profile, backend.joint_map, core_profile.TO_MODEL,
+                                 rest_joint_map=backend.rest_joint_map)
     if not pairs:
         raise ValueError(f"No role of the rig profile has a bone to read for {backend.label}.")
     place_model(model, rig, view_layer, rig_profile)
@@ -496,7 +524,9 @@ def build_request(context, rig, model, backend, rig_profile, start, end, key_fra
     fps = scene.render.fps / scene.render.fps_base
     motions = {side: Motion(fps, frames[0], [poses[f] for f in frames]) for side, frames in around.items()}
     if keyed is not None and caps.partial_poses:
-        written = {b.role for b in rig_profile.roles if b.write_bone and b.role in backend.joint_map}
+        # A key pose is whole when its body is keyed: the fingers are often keyed on fewer frames
+        written = {b.role for b in rig_profile.roles
+                   if b.write_bone and b.role in backend.joint_map and not is_finger_role(b.role)}
         for frame in key_frames:
             if not written <= keyed[frame]:
                 poses[frame].constrained_joints = sorted(backend.joint_map[role] for role in keyed[frame]
@@ -574,7 +604,8 @@ class MotionWriter:
                              world=False)
         context.view_layer.update()
 
-        pairs = core_profile.compose(rig_profile, backend.joint_map, core_profile.FROM_MODEL, backend=backend.id)
+        pairs = core_profile.compose(rig_profile, backend.joint_map, core_profile.FROM_MODEL, backend=backend.id,
+                                     rest_joint_map=backend.rest_joint_map)
         # The inverse of the rig -> model scale, so a key pose comes back where it was
         self.retargeter = Retargeter(model, rig, pairs, 1.0 / translation_scale)
         self.rig = rig
@@ -847,11 +878,13 @@ class GenerationTask:
         self.synced = []  # the limbs in IK snapped back to IK after the generation (they have an IK snap)
         self.read_in_ik = {}  # {key frame: limbs read in IK there} (build_request)
         self.keys_before = None  # generated_keys.snapshot() before the add-on makes user keys (FK snap...)
+        self.channels = None  # the rig's transform channels before anything changes it (save_channels)
         self.request = None  # the GenerationRequest sent
         self.ground_map = None  # core.path.GroundMap of the last request (the paths shown in the viewport)
         self.frame_messages = 0  # "frames" messages the backend sent for the last request
         self.measured = {}  # {frame: {bone: world position}} the rig's legs on the frames read (planting)
         self.planted = []  # planting.Planted of each request: the feet planted on the rig
+        self.hand_points = {}  # {side: {frame: (2, 3)}} the hands relative to the chest, from each request (fingers)
         self.partial = False
         self.cancel_requested = False
         # The rig was changed before the backend answered (FK snap...): a cancelled generation keeps it
@@ -907,6 +940,7 @@ class GenerationTask:
         None for the whole generation"""
         self.rig_name = rig.name
         self.segment_index = segment
+        self.channels = save_channels(rig)
         self.backend = active_backend(context)
         self.rig_profile = self._rig_profile(rig)
         self._check_rig(context, rig)
@@ -1124,9 +1158,17 @@ class GenerationTask:
                 if planted.note not in self.notes:
                     self.notes.append(planted.note)
                 planting.record_contacts(rig, planted, chunk.write_start, chunk.write_end)
+                self.timings["planting"] = self.timings.get("planting", 0.0) + time.perf_counter() - begin
             else:
                 planting.record_contacts(rig, None, chunk.write_start, chunk.write_end)
-                self.timings["planting"] = self.timings.get("planting", 0.0) + time.perf_counter() - begin
+            if self._fingers_follow(rig):
+                from . import fingers
+                for side, points in fingers.hand_points(model, self.backend, motion,
+                                                        fingers.finger_sides(self.rig_profile)).items():
+                    known = self.hand_points.setdefault(side, {})
+                    for frame, where in points.items():
+                        # A request starting on the previous one's last frame: that frame is the previous one's
+                        known.setdefault(frame, where)
             if self.ground_map is not None:
                 # The generated root's path, shown with the character's path
                 frames = [f for f in range(chunk.write_start, chunk.write_end + 1)
@@ -1170,6 +1212,8 @@ class GenerationTask:
             restore_switches(rig, [saved for saved in self.switches if saved[0].ik_snap], context.view_layer)
             self.notes.append(f"{', '.join(limb.name for limb in self.synced)}: IK controls snapped to the generated "
                               "motion, back in IK")
+        self._write_fingers(context, rig)
+        restore_unanimated(rig, self.channels)
         generated_keys.record(rig)
         if self.keys_before is not None:
             # fix_quaternion_signs may have flipped keys the add-on made (same rotations): still the add-on's
@@ -1190,17 +1234,48 @@ class GenerationTask:
         self.stage = FINISHED
         return True
 
+    def _fingers_follow(self, rig):
+        """Whether the fingers are re-timed on the hands' motion (fingers.follow_hands)"""
+        from . import fingers
+        return (not self.backend.capabilities.fingers and rig.interpose.fingers_follow_hands
+                and bool(fingers.finger_sides(self.rig_profile)))
+
+    def _write_fingers(self, context, rig):
+        """The fingers once every request is written (fingers.py): faded into the finger keys when the backend
+        generated them, else re-timed on the hands' motion, or left to Blender's interpolation of the finger keys"""
+        from . import fingers
+        if not fingers.finger_sides(self.rig_profile):
+            return
+        begin = time.perf_counter()
+        scene = context.scene
+        fps = scene.render.fps / scene.render.fps_base
+        first, last = self.start_frame, self.end_frame
+        if self.backend.capabilities.fingers:
+            faded = fingers.fade(rig, self.rig_profile, self.backend, fps, first, last)
+            if faded:
+                self.notes.append(f"The generated fingers fade into the finger keys ({faded} controls)")
+        elif self._fingers_follow(rig):
+            retimed = fingers.follow_hands(rig, self.rig_profile, self.hand_points, fps, first, last)
+            if retimed:
+                self.notes.append(f"Fingers follow the hands: {retimed} intervals between finger keys re-timed")
+        else:
+            fingers.clear(rig, self.rig_profile, first, last)
+        self.timings["fingers"] = time.perf_counter() - begin
+
     def cancel(self):
         if self.cancellable and self.job is not None and self.job.active:
             self.worker.cancel(self.job)
 
     def abandon(self, context):
         """After a cancelled or failed generation: the limbs switched to FK go back to the switch the user left
-        (their IK controls were kept)."""
+        (their IK controls were kept), the channels no F-curve animates to their values."""
         rig = bpy.data.objects.get(self.rig_name)
         if self.switches and rig is not None:
             restore_switches(rig, self.switches, context.view_layer)
             self.switches = []
+        if self.channels is not None and rig is not None and rig.type == 'ARMATURE':
+            restore_unanimated(rig, self.channels)
+            self.channels = None
 
     def run(self, context, rig, timeout=None, segment=None):
         """Run the whole generation, blocking (scripts, tests). Returns False if it was cancelled."""

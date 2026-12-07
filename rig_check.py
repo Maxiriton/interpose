@@ -3,9 +3,11 @@
 - profile_problems(): from the profile and the armature alone (bones that don't exist, required roles not mapped,
   read bones out of order, a control written by two roles...).
 - control_problems(): moves the rig and measures, from its rest pose. Each write control is turned (and the hips moved): its read bone
-  must turn with it, or the generated motion won't reach the rig. Each limb with an IK snap is posed in FK, its IK
-  controls snapped and the limb switched to IK: its bones must stay where they were. Then its FK controls are
-  snapped back to that IK pose. The rig's pose and switches are put back afterwards; nothing is keyed.
+  must turn with it, or the generated motion won't reach the rig. A finger control is bent instead, about its own X
+  axis: Rigify's finger bones follow their controls through Stretch To constraints, which leave out the twist. Each
+  limb with an IK snap is posed in FK, its IK controls snapped and the limb switched to IK: its bones must stay where
+  they were. Then its FK controls are snapped back to that IK pose. The rig's pose and switches are put back
+  afterwards; nothing is keyed.
 
 Both return Problem lists, worst first.
 """
@@ -31,8 +33,10 @@ ANGLE_ERROR = 10.0
 DISTANCE_WARNING = 0.04
 DISTANCE_ERROR = 0.10
 
-# Read bones that must be parents of the next one (chains of the profile)
-CHAINS = [("upper_arm", "forearm", "hand"), ("thigh", "shin", "foot", "toes")]
+# Read bones that must be parents of the next one (chains of the profile): the limbs, and each finger (not from the
+# hand: Rigify's palms hang from its deform hand, a bone following the read one)
+CHAINS = ([("upper_arm", "forearm", "hand"), ("thigh", "shin", "foot", "toes")]
+          + [tuple(f"{finger}_{bone}" for bone in core_roles.FINGER_BONES[finger]) for finger in core_roles.FINGERS])
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,12 @@ def profile_problems(armature, rig_profile):
         problems.append(Problem(WARNING, "upper_arm.L", "The bones of the left roles are on the character's right "
                                                         "(its feet point the other way): are the sides swapped?"))
 
+    for side, names in rig_profile.hand_controls.items():
+        for name in names:
+            if bones.get(name) is None:
+                problems.append(Problem(WARNING, f"hand.{side}", f"Hand controls ({side}): the bone '{name}' does not "
+                                                                  "exist"))
+
     for limb in rig_profile.limbs:
         names = [p.fk_control for p in limb.controls] + [p.followed_bone for p in limb.controls]
         names += list(limb.ik_controls) + [s.ik_control for s in limb.ik_snap]
@@ -165,6 +175,16 @@ def _set_switch(rig_obj, limb, value, view_layer):
 
 TEST_TURN = Euler((math.radians(25.0), math.radians(-15.0), math.radians(20.0))).to_matrix()
 TEST_MOVE = (0.05, -0.04, 0.03)
+# A finger control is bent this much about its own X axis
+FINGER_BEND = math.radians(30.0)
+
+
+def _test_turn(binding, control_matrix):
+    """The turn a control is given (world space): TEST_TURN, a bend about its X axis for a finger"""
+    if not core_roles.is_finger_role(binding.role):
+        return TEST_TURN
+    rest = control_matrix.to_3x3().normalized()
+    return rest @ Matrix.Rotation(FINGER_BEND, 3, 'X') @ rest.transposed()
 
 
 def _write_problems(rig_obj, rig_profile, view_layer, saved):
@@ -177,14 +197,15 @@ def _write_problems(rig_obj, rig_profile, view_layer, saved):
             continue
         label = _label(binding.role)
         control_before, read_before = control.matrix.copy(), read.matrix.copy()
-        turned = Matrix.Translation(control_before.to_translation()) @ (TEST_TURN @ control_before.to_3x3()).to_4x4()
+        test_turn = _test_turn(binding, control_before)
+        turned = Matrix.Translation(control_before.to_translation()) @ (test_turn @ control_before.to_3x3()).to_4x4()
         control.matrix = turned @ Matrix.Diagonal(control_before.to_scale().to_4d())
         view_layer.update()
         control_turn = control.matrix.to_quaternion() @ control_before.to_quaternion().inverted()
         read_turn = read.matrix.to_quaternion() @ read_before.to_quaternion().inverted()
         # Where the control was asked to go: a constraint may hold it, or turn it only partly (an IK constraint
         # leaves the twist free)
-        missed = _angle(control.matrix.to_quaternion(), (TEST_TURN @ control_before.to_3x3()).to_quaternion())
+        missed = _angle(control.matrix.to_quaternion(), (test_turn @ control_before.to_3x3()).to_quaternion())
         if missed > ANGLE_ERROR:
             ik = next((c for c in control.constraints
                        if getattr(c, "type", "") == 'IK' and not c.mute and c.influence > 0.0), None)

@@ -48,6 +48,30 @@ class TestAnchors(unittest.TestCase):
         self.assertEqual(anchors[-1, 0], 121)
 
 
+class TestConflicts(unittest.TestCase):
+    def test_waypoint_next_to_a_key_pose(self):
+        """Storm's file: a waypoint on frame 65, 0.88 m from the key pose on frame 67 (13 m/s): a conflict"""
+        waypoints = [Waypoint(65, 0.386, -2.580), Waypoint(117, 0.047, -5.829)]
+        keys = {67: (-0.481, -2.729)}
+        anchors = core_path.path_anchors(waypoints, 1, (-0.006, 0.008), 117, keys)
+        conflicts = core_path.anchor_conflicts(anchors, [65, 117], 24)
+        self.assertEqual([(c.waypoint, c.other) for c in conflicts], [(65, 67)])
+        self.assertAlmostEqual(conflicts[0].distance, 0.880, places=2)
+        self.assertAlmostEqual(conflicts[0].speed, 0.880 * 24 / 2, places=1)
+
+    def test_reachable(self):
+        """A walk, a run and two waypoints close together: no conflict (only a waypoint next to a key pose or the
+        start counts)"""
+        keys = {31: (1.5, -0.2), 61: (2.9, 0.1)}
+        anchors = core_path.path_anchors(l_path() + [Waypoint(122, 30.0, 2.0)], 1, (0.0, 0.0), 160, keys)
+        self.assertEqual(core_path.anchor_conflicts(anchors, [61, 121, 122], 30), [])
+
+    def test_from_the_start(self):
+        anchors = core_path.path_anchors([Waypoint(5, 3.0, 0.0)], 1, (0.0, 0.0), 10)
+        conflicts = core_path.anchor_conflicts(anchors, [5], 30)
+        self.assertEqual([(c.waypoint, c.other, round(c.speed)) for c in conflicts], [(5, 1, 22)])
+        self.assertEqual(core_path.anchor_conflicts(None, [5], 30), [])
+
 class TestPositions(unittest.TestCase):
     def test_hits_anchors(self):
         anchors = core_path.path_anchors(l_path(), 1, (0.0, 0.0), 121)

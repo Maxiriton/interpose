@@ -9,7 +9,8 @@ import numpy as np
 from mathutils import Vector
 
 from .core.retarget import foot_plant
-from .core.retarget.snap import rest_offsets
+from .core.profile import FROM_MODEL, limb
+from .core.retarget.snap import pair_rotation
 
 SIDES = ("L", "R")
 # Where the feet were planted, recorded on the character's state (an ID property, like path_track's): drawn by
@@ -50,6 +51,7 @@ def rig_legs(rig, model, rig_profile, backend, translation_scale):
     """(foot_plant.RigLegs, None), or (None, why) when the rig's legs can't be planted. translation_scale: rig ->
     model (build_request)."""
     joint_map = backend.joint_map
+    joints = {**backend.rest_joint_map, **joint_map}
     bones = rig.data.bones
     model_bones = model.data.bones
     for role in ROLES:
@@ -72,9 +74,14 @@ def rig_legs(rig, model, rig_profile, backend, translation_scale):
     def bone(role):
         binding = rig_profile.binding(role)
         joint = joint_map[role]
-        roll = rest_offsets(model, rig, joint, binding.read_bone)[0] if binding.offset_mode == foot_plant.ROLL else 0.0
+        turn, roll = None, 0.0
+        if binding.offset_mode == foot_plant.ROLL:
+            # As the retargeting writes it (core.profile.compose): the limb's direction for a bone not along it
+            turn, roll = pair_rotation(model, rig, joint, binding.read_bone,
+                                       limb(rig_profile, binding, joints, FROM_MODEL))
+            turn = tuple(turn)
         return foot_plant.Bone(joint, binding.offset_mode, _quaternion(model_bones[joint].matrix_local),
-                               _quaternion(rig_rest(role)), roll)
+                               _quaternion(rig_rest(role)), roll, turn)
 
     def local(parent, child):
         """The child's head in the parent's rest frame"""
@@ -107,7 +114,7 @@ def rig_legs(rig, model, rig_profile, backend, translation_scale):
                               1.0 / translation_scale, legs), None
 
 
-def _skeleton(model):
+def model_skeleton(model):
     """(names, parents, rest heads) of the model armature, parents first"""
     order = []
     stack = [bone for bone in model.data.bones if bone.parent is None][::-1]
@@ -171,7 +178,7 @@ def plant_motion(motion, rig, model, rig_profile, backend, translation_scale, wr
         if pose is None or pose.root_position is None:
             return Planted(f"no pose on frame {frame}")
         poses.append(pose)
-    names, parents, rest_heads = _skeleton(model)
+    names, parents, rest_heads = model_skeleton(model)
     rotations = {name: np.array([p.rotations.get(name, (1.0, 0.0, 0.0, 0.0)) for p in poses]) for name in names}
     roots = np.array([p.root_position for p in poses])
     positions = foot_plant.model_positions(names, parents, rest_heads, rotations, roots)

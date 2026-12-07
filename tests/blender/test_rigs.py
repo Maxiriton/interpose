@@ -13,8 +13,11 @@ IK foot follows the FK pose on the frames written next to it (the roll isn't tak
 and the key pose stays (an FK control that is an IK control too, CloudRig's FK toe, keeps the user's key).
 Checks: chosen as the character, the rig sets itself up; the rig check finds no error; two key poses made with the
 rig's own controls (an IK hand moved where the limb is in IK, else the FK controls turned), then Generate
-In-betweens with the interpolation backend: the key poses stay, the motion goes between them. With Kimodo's
-Python: the prompt alone, 2 s, the character walks.
+In-betweens with the interpolation backend: the key poses stay (their bones turned as they were, the fingers too, the
+hands turned by their palms), the motion goes between them. The fingers: keyed as they are on the key pose before
+the last and curled on a new one after the last, the body holding still from the last, they follow the hand
+(measured against Blender's interpolation of the same keys). With Kimodo's Python: the prompt alone, 2 s (the file's
+keys there removed), the character walks; its feet and palms turn like the model's, its limbs point like the model's.
 """
 import math
 import os
@@ -151,14 +154,169 @@ def ik_fk_gap(rig, limb, bone, frame):
     return max((points[0][i] - points[1][i]).length for i in range(2))
 
 
-def read_points(rig, profile, frames):
+def finger_curves(rig, profile, side="L"):
+    """The F-curves of a hand's finger controls"""
+    from interpose import generation
+    return generation.bone_fcurves(rig, profile.finger_controls(side))
+
+
+def curve_values(curves, frames):
+    import numpy as np
+    return np.array([[fc.evaluate(f) for fc in curves] for f in frames])
+
+
+def hand_speeds(rig, profile, frames, side="L"):
+    """The hand's speed relative to the chest (the first spine role mapped) on consecutive frames, on the rig"""
+    import numpy as np
+    from interpose.core import fingers as core_fingers
     scene = bpy.context.scene
-    names = [b.read_bone for b in profile.roles if b.read_bone]
+    chest = next(profile.binding(r).read_bone for r in core_fingers.CHEST_ROLES
+                 if profile.binding(r) is not None and profile.binding(r).read_bone)
+    hand = profile.binding(f"hand.{side}").read_bone
+    points = []
+    for frame in frames:
+        scene.frame_set(frame)
+        local = ((rig.matrix_world @ rig.pose.bones[chest].matrix).inverted()
+                 @ (rig.matrix_world @ rig.pose.bones[hand].matrix))
+        length = rig.pose.bones[hand].length
+        points.append([tuple(local.translation), tuple(local @ Vector((0.0, length, 0.0)))])
+    fps = scene.render.fps / scene.render.fps_base
+    return core_fingers.hand_speed(np.array(points), fps)
+
+
+def curl_fingers(rig, profile, start, frame, side="L", degrees=40.0):
+    """Key the hand's finger controls as they are on `start` and turned about their X axis on `frame`. Returns the
+    controls keyed."""
+    from interpose.core.retarget.snap import set_rotation
+    from interpose.core.roles import is_finger_role
+    scene = bpy.context.scene
+    names = [b.write_bone for b in profile.roles if is_finger_role(b.role) and b.role.endswith(f".{side}")
+             and b.write_bone]
+    scene.frame_set(start)
+    for name in names:
+        key_bone(rig.pose.bones[name], start)
+    scene.frame_set(frame)
+    for name in names:
+        pb = rig.pose.bones[name]
+        set_rotation(pb, pb.rotation_mode,
+                     pb.matrix_basis.to_quaternion() @ Euler((math.radians(degrees), 0.0, 0.0)).to_quaternion())
+        key_bone(pb, frame)
+    return names
+
+
+def check_fingers(checks, rig, profile):
+    """The fingers keyed open on the key pose before the last, curled on a new key pose after the last, where the
+    body holds the last one's pose: generated, they move with the hand and settle when it stops"""
+    from interpose import generation
+    from interpose.core import fingers as core_fingers
+    keys = generation.find_key_frames(rig, profile)
+    start, held = keys[-2], keys[-1]
+    last = 2 * held - start
+    for fc in generation.bone_fcurves(rig, profile.body_controls()):
+        if any(round(p.co.x) == held and p.type != 'GENERATED' for p in fc.keyframe_points):
+            fc.keyframe_points.insert(last, fc.evaluate(held))
+    keyed = curl_fingers(rig, profile, start, last)
+    frames = list(range(start, last + 1))
+    before = curve_values(finger_curves(rig, profile), frames)
+    task = generation.GenerationTask()
+    checks.check(task.run(bpy.context, rig) and task.end_frame == last,
+                 f"fingers: generated to the new key pose ({last}, the body held from {held})")
+    after = curve_values(finger_curves(rig, profile), frames)
+    speeds = hand_speeds(rig, profile, frames)
+    shares = core_fingers.still_share(before, speeds), core_fingers.still_share(after, speeds)
+    print(f"FINDING fingers ({len(keyed)} controls keyed): {shares[0]:.1%} of their motion while the hand is still "
+          f"with Blender's interpolation, {shares[1]:.1%} following the hand ({task.timings.get('fingers', 0):.2f} s)")
+    checks.check(shares[0] > 0.25 and shares[1] < 0.5 * shares[0], "fingers: they follow the hand")
+
+
+def palm_gaps(rig, profile, model, joint_map, frames, side="L"):
+    """[(twist, angle)]: degrees between the rig's palm and the model's on each frame, around the rig's hand (what
+    its roll sets) and in all (the hands' directions are the same: the palm's tilt from its bone may differ). Each
+    hand's rest palm (the normal from the hand's head to its index's and pinky's knuckles) turned with it, so the
+    model's relaxed fingers don't count."""
+    from interpose.core.retarget.snap import palm_normal
+    scene = bpy.context.scene
+
+    def turned(obj, bones):
+        rest = Vector(palm_normal(obj, bones[0], bones[1:]))
+        return (obj.matrix_world @ obj.pose.bones[bones[0]].matrix).to_quaternion() @ rest
+
+    gaps = []
+    rig_bones = [profile.binding(f"{r}.{side}").read_bone for r in ("hand", "index_1", "pinky_1")]
+    model_bones = [joint_map[f"{r}.{side}"] for r in ("hand", "index_1", "pinky_1")]
+    for frame in frames:
+        scene.frame_set(frame)
+        rig_normal, model_normal = turned(rig, rig_bones), turned(model, model_bones)
+        axis = (rig.matrix_world @ rig.pose.bones[rig_bones[0]].matrix).to_quaternion() @ Vector((0.0, 1.0, 0.0))
+        across = [normal - normal.dot(axis) * axis for normal in (rig_normal, model_normal)]
+        gaps.append((math.degrees(across[0].angle(across[1], 0.0)), math.degrees(rig_normal.angle(model_normal, 0.0))))
+    return gaps
+
+
+def limb_gaps(rig, profile, model, joint_map, frames):
+    """{role: [degrees]}: between the rig's limb and the model's on each frame, a limb going from its role's head to
+    the next role's (the read bones', the joints'), whatever way the bones point (an SMPL skeleton's all point up)"""
+    from interpose.core.roles import limb_neighbours
+    scene = bpy.context.scene
+    limbs = []
+    for binding in profile.roles:
+        following = limb_neighbours(binding.role)[1]
+        after = profile.binding(following) if following else None
+        if (binding.offset_mode == 'ROLL' and binding.read_bone and after is not None and after.read_bone
+                and binding.role in joint_map and following in joint_map):
+            limbs.append((binding.role, (binding.read_bone, after.read_bone),
+                          (joint_map[binding.role], joint_map[following])))
+    gaps = {role: [] for role, _rig, _model in limbs}
+
+    def direction(obj, bones):
+        heads = [obj.matrix_world @ obj.pose.bones[name].head for name in bones]
+        return heads[1] - heads[0]
+    for frame in frames:
+        scene.frame_set(frame)
+        for role, rig_bones, model_bones in limbs:
+            gaps[role].append(math.degrees(direction(rig, rig_bones).angle(direction(model, model_bones), 0.0)))
+    return gaps
+
+
+def remove_keys(rig, first, last):
+    """Remove the rig's keys on frames first to last"""
+    from interpose import generation
+    bag = generation.channelbag(rig)
+    for fcurve in bag.fcurves if bag is not None else ():
+        for point in reversed([p for p in fcurve.keyframe_points if first <= round(p.co.x) <= last]):
+            fcurve.keyframe_points.remove(point, fast=True)
+        fcurve.update()
+
+
+def read_points(rig, profile, frames, fingers=False):
+    """{frame: {read bone: world head}}: the body roles' read bones, or the fingers' (fingers=True)"""
+    from interpose.core.roles import is_finger_role
+    scene = bpy.context.scene
+    names = [b.read_bone for b in profile.roles if b.read_bone and is_finger_role(b.role) == fingers]
     result = {}
     for frame in frames:
         scene.frame_set(frame)
         result[frame] = {n: (rig.matrix_world @ rig.pose.bones[n].head).copy() for n in names}
     return result
+
+
+def read_turns(rig, profile, frames):
+    """{frame: {read bone: world orientation}}: the body roles' read bones"""
+    from interpose.core.roles import is_finger_role
+    scene = bpy.context.scene
+    names = [b.read_bone for b in profile.roles if b.read_bone and not is_finger_role(b.role)]
+    result = {}
+    for frame in frames:
+        scene.frame_set(frame)
+        result[frame] = {n: (rig.matrix_world @ rig.pose.bones[n].matrix).to_quaternion() for n in names}
+    return result
+
+
+def turn_deg(a, b):
+    """Degrees between two orientations, from the vector part of their difference (its acos(w) reads 0.04 degrees off
+    for a difference in the last bit of a float32 w)"""
+    d = a.rotation_difference(b)
+    return math.degrees(2.0 * math.atan2(Vector((d.x, d.y, d.z)).length, abs(d.w)))
 
 
 def main():
@@ -199,6 +357,8 @@ def main():
     print(f"FINDING key poses made with {', '.join(posed)}")
     rolled = roll_key_pose(rig, rig_profile, rolls)
     before = read_points(rig, rig_profile, KEY_FRAMES)
+    before_turns = read_turns(rig, rig_profile, KEY_FRAMES)
+    before_fingers = read_points(rig, rig_profile, KEY_FRAMES, fingers=True)
     halfway = (KEY_FRAMES[0] + KEY_FRAMES[1]) // 2
     scene.frame_set(KEY_FRAMES[0])
     from interpose import generation
@@ -219,6 +379,26 @@ def main():
         moved = sorted(((after[frame][n] - p).length * 100, n) for n, p in before[frame].items())[-4:]
         print(f"FINDING frame {frame}: most moved " + ", ".join(f"{n} {d:.2f} cm" for d, n in reversed(moved)))
     checks.below(worst, 1.0, "the key poses stay (cm)")
+    # Their bones turn back as they were: a Roll bone's roll measured on the bones' X axes turned the limbs of a rig
+    # whose rest pose isn't the model's (the A-pose Mixamo skeleton's forearms 17 degrees, Rigify's 1.9), which the
+    # heads don't show
+    after_turns = read_turns(rig, rig_profile, KEY_FRAMES)
+    turned = max((turn_deg(q, after_turns[f][n]), f, n) for f in KEY_FRAMES for n, q in before_turns[f].items())
+    print(f"FINDING the key poses' bones turned {turned[0]:.4f} deg at most ({turned[2]} on frame {turned[1]})")
+    checks.below(turned[0], 0.01, "the key poses' bones turn back as they were, worst (deg)")
+    # The fingers, not keyed, turn with the hand: they show how far its roll is from the key pose's. Turned by its
+    # palm, the hand's roll comes back from the model as it went; measured on the bones' X axes, a rest pose far from
+    # the model's (an A-pose) turned it on the key poses (19 degrees on a Mixamo skeleton)
+    after_fingers = read_points(rig, rig_profile, KEY_FRAMES, fingers=True)
+    moved = [((after_fingers[f][n] - p).length * 100, f, n) for f in KEY_FRAMES for n, p in before_fingers[f].items()]
+    if moved:
+        distance, frame, bone = max(moved)
+        print(f"FINDING the fingers on the key poses moved at most {distance:.2f} cm ({bone} on frame {frame})")
+        from interpose.core.roles import PALM_KNUCKLES, SIDES
+        palms = all(rig_profile.binding(f"{r}.{side}") is not None and rig_profile.binding(f"{r}.{side}").read_bone
+                    for r in PALM_KNUCKLES for side in SIDES)
+        if palms:
+            checks.below(distance, 0.1, "the fingers on the key poses stay, the hands turned by their palms (cm)")
     hand = rig_profile.binding("hand.L").read_bone
     mid = read_points(rig, rig_profile, [halfway])[halfway][hand]
     a, b = before[KEY_FRAMES[0]][hand], before[KEY_FRAMES[1]][hand]
@@ -237,12 +417,22 @@ def main():
     rig = bootstrap.check_rig_model(checks, rig, name)
     scene, view_layer = bpy.context.scene, bpy.context.view_layer
 
+    from interpose.core.roles import is_finger_role
+    mapped = [b.role for b in rig_profile.roles if is_finger_role(b.role) and b.read_bone]
+    written = [b.role for b in rig_profile.roles if is_finger_role(b.role) and b.write_bone]
+    print(f"FINDING fingers: {len(mapped)} finger roles read, {len(written)} written, hand controls "
+          f"{sum(len(v) for v in rig_profile.hand_controls.values())}")
+    if any(role.endswith(".L") for role in written):
+        check_fingers(checks, rig, rig_profile)
+
     if kimodo_python:
         bootstrap.set_backend("kimodo", python=kimodo_python)
         state = rig.interpose
         state.prompt = "A person walks forward"
         state.range_mode = 'CUSTOM'
         state.range_start, state.range_duration = 100, 60
+        # The file's own keys there (the SMPL skeleton's, on every frame) would make every frame a key pose
+        remove_keys(rig, 100, 159)
         hips = rig_profile.binding("hips").read_bone
         scene.frame_set(100)
         origin = rig.matrix_world @ rig.pose.bones[hips].head
@@ -277,6 +467,28 @@ def main():
         print(f"FINDING Kimodo: the feet turn {mean_gap:.1f} deg away from the model's on average, "
               f"{max(gaps):.1f} at most")
         checks.below(mean_gap, 5.0, "Kimodo: the feet turn like the model's (deg)")
+
+        # The limbs point like the model's, from joint to joint, whatever way the rig's bones point (an SMPL
+        # skeleton's all point up: given the model bones' directions, its legs and arms pointed up, 175 degrees off).
+        # A bone within pairs.ALONG_LIMB of its limb copies its own axis: the Mixamo FBX's shins, 4 degrees off theirs.
+        gaps = limb_gaps(rig, rig_profile, model, JOINT_MAP, range(100, 160, 3))
+        for group, roles, limit in (("arms", ("shoulder", "upper_arm", "forearm"), 7.0),
+                                    ("legs", ("thigh", "shin"), 7.0)):
+            found = [a for role, angles in gaps.items() if role.partition(".")[0] in roles for a in angles]
+            if found:
+                print(f"FINDING Kimodo: the {group} point {sum(found) / len(found):.2f} deg away from the model's "
+                      f"on average, {max(found):.2f} at most")
+                checks.below(max(found), limit, f"Kimodo: the {group} point like the model's, worst (deg)")
+
+        # The palms turn like the model's: the hand copies the model hand's direction, and its roll measured at rest
+        from interpose.backends.shared.soma import FINGER_JOINT_MAP
+        if all(rig_profile.binding(f"{r}.L") is not None and rig_profile.binding(f"{r}.L").read_bone
+               for r in ("index_1", "pinky_1")):
+            gaps = palm_gaps(rig, rig_profile, model, {**JOINT_MAP, **FINGER_JOINT_MAP}, range(100, 160, 3))
+            twists, angles = [g[0] for g in gaps], [g[1] for g in gaps]
+            print(f"FINDING Kimodo: the left palm turns {max(twists):.2f} deg away from the model's around the hand "
+                  f"at most, {max(angles):.1f} deg in all (tilted differently from its hand)")
+            checks.below(max(twists), 1.0, "Kimodo: the palm faces like the model's around the hand, worst (deg)")
     checks.finish()
 
 

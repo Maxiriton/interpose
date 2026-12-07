@@ -20,6 +20,9 @@ STROKE_INTERVAL = 0.5
 # Samples per span when measuring its length (the steady pace)
 _SPAN_SAMPLES = 48
 _EPS = 1e-9
+# A waypoint the character would have to sprint faster than this to reach from the key pose next to it (or from
+# where it starts), even in a straight line, conflicts with it: the key pose wins and the path hooks through it (m/s)
+CONFLICT_SPEED = 8.0
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,34 @@ def path_anchors(waypoints, anchor_frame, anchor_position, end, key_positions=No
     frames = sorted(chosen)
     return np.array([(f, *chosen[f]) for f in frames], dtype=np.float64)
 
+
+@dataclass(frozen=True)
+class Conflict:
+    """A waypoint too far from the anchor next to it that the character fixes (a key pose's root, or where it
+    starts): the speed needed to go straight from one to the other, at a steady pace"""
+    waypoint: int  # the waypoint's frame
+    other: int  # the key pose's frame, or the start's
+    distance: float  # m
+    speed: float  # m/s
+
+
+def anchor_conflicts(anchors, waypoint_frames, fps, limit=CONFLICT_SPEED):
+    """[Conflict] between neighbouring anchors (path_anchors) when one is a waypoint and the other isn't (a key pose,
+    the start), and going straight from one to the other is faster than `limit` m/s"""
+    if anchors is None:
+        return []
+    waypoint_frames = set(waypoint_frames)
+    conflicts = []
+    for (f0, x0, y0), (f1, x1, y1) in zip(anchors[:-1], anchors[1:]):
+        f0, f1 = int(round(f0)), int(round(f1))
+        if (f0 in waypoint_frames) == (f1 in waypoint_frames):
+            continue
+        distance = float(np.hypot(x1 - x0, y1 - y0))
+        speed = distance * fps / (f1 - f0)
+        if speed > limit:
+            waypoint, other = (f0, f1) if f0 in waypoint_frames else (f1, f0)
+            conflicts.append(Conflict(waypoint, other, distance, speed))
+    return conflicts
 
 def _catmull_rom(p0, p1, p2, p3, u):
     """Points of the centripetal Catmull-Rom span p1 -> p2 at parameters u in [0, 1] (array (n,)): (n, 2)"""
