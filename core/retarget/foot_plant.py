@@ -429,11 +429,18 @@ def _floor(leg, points, model_feet, scale):
     return floor
 
 
-def _reach(points, length):
+def _reach(points, length, fixed, fixed_fade):
     """How far each frame's leg may reach (T): no straighter than STRAIGHTEST, or than the model's leg if it is
-    straighter, nor than REACH"""
+    straighter, nor than REACH. Next to a fixed frame, as straight as the rig's leg is there, going to it (a key pose
+    pushing off from the toes, its leg straight: its hips can't go down next to it)"""
     extension = np.linalg.norm(points["ankle"] - points["hip"], axis=-1) / length
-    return np.clip(extension, STRAIGHTEST, REACH) * length
+    allowed = np.maximum(extension, STRAIGHTEST)
+    where = np.flatnonzero(fixed)
+    if len(where):
+        index = np.arange(len(extension))
+        nearest = where[np.argmin(np.abs(index[:, None] - where[None, :]), axis=1)]
+        allowed = np.maximum(allowed, extension[nearest] * (1.0 - fixed_fade) + allowed * fixed_fade)
+    return np.minimum(allowed, REACH) * length
 
 
 def _two_bone(thigh_vector, shin_vector, hip, target, bend_hint, reach):
@@ -537,7 +544,8 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
     reaches = {}
     for leg in rig_legs.legs:
         hip = points[leg.side]["hip"]
-        reach = reaches[leg.side] = _reach(points[leg.side], np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle))
+        reach = reaches[leg.side] = _reach(points[leg.side], np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle),
+                                           fixed, fixed_fade)
         offset = targets[leg.side] - hip
         flat = np.linalg.norm(offset[:, :2], axis=-1)
         vertical = np.sqrt(np.maximum(reach * reach - flat * flat, 0.0))
