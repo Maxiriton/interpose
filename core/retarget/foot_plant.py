@@ -5,9 +5,11 @@ scaled to the rig's size. A rig whose legs aren't in SOMA's proportions (CloudRi
 places than the model's: they slide while the model's are planted, and may sink. Since every bone read on the rig is
 a known function of the model's pose and the rig's rest geometry, where the rig's feet land is computed here from
 the motion alone (`RigLegs.predict`), without evaluating the rig. `plant` then corrects the motion so that:
-- during each foot contact (from the model, or inferred from its feet), the foot stays where it is planted: the ankle
-  while the heel is down, the ball of the foot while only the toes are, which doesn't move when the heel lifts or
-  comes down; it slides only to meet the rig's foot on the key poses, where the model's foot moves between them;
+- during each foot contact (from the model, or inferred from its feet), the foot stays where it is planted, on the
+  ground (as high as a key pose has it, if one is in the contact; wherever the model's foot is: a model may say its
+  foot is down while it is 2 cm up): the ankle while the heel is down, the ball of the foot while only the toes are,
+  which doesn't move when the heel lifts or comes down; it slides only to meet the rig's foot on the key poses,
+  where the model's foot moves between them;
 - the ankle, the ball of the foot and the toes' tip never go lower than at rest (unless the model's go lower than
   theirs);
 - where a leg can't reach its foot, the hips are lowered (height only, smoothly: the path on the ground is kept);
@@ -427,9 +429,9 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
     regenerated segment): between two of them, as the model's planted joint travels (a shuffle towards a key pose),
     nowhere else; at the height their foot's lowest point has above the ground, going to theirs next to them (a key
     pose on tiptoe has its ball of the foot up: the foot lies on the ground before). Without a fixed frame, it is
-    where the rig's point is on average, at the model's joint's height above its rest (scaled) on average, and no
-    lower than the floor lets it be on any frame of the stance (the floor raising it on some frames only would move
-    it)."""
+    where the rig's point is on average, on the ground (at its rest height, wherever the model's joint is: a model
+    may say its foot is down while it is 2 cm up), and no lower than the floor lets it be on any frame of the stance
+    (the floor raising it on some frames only would move it)."""
     frames = np.arange(start, end)
     count = len(frames)
     # The point planted: the ankle while the heel is down, else the ball of the foot
@@ -439,12 +441,10 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
         offset = quat.rotate(points["foot"][frames], np.broadcast_to(leg.ball, (count, 3)))
         predicted = np.where(on_ball[:, None], points["ball"][frames], ankle)
         rest = np.where(on_ball, leg.ball_rest[2], leg.ankle_rest[2])
-        model_height = np.where(on_ball, _heights(model_feet, "toe")[frames], _heights(model_feet, "heel")[frames])
     else:
         offset = np.zeros((count, 3))
         predicted = ankle
         rest = np.full(count, float(leg.ankle_rest[2]))
-        model_height = _heights(model_feet, "heel")[frames]
     # Where the planted point changes, the ball of the foot stays: the heel lifting, the ball where the foot put it on
     # the frame before; the heel coming down, the ankle where the foot puts it then
     jump = np.zeros((count, 2))
@@ -467,7 +467,7 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
         height = np.interp(travel, travel[anchors], clearance) + near * (height[anchors] - clearance)[nearest]
     else:
         place = np.broadcast_to(place.mean(axis=0), (count, 2))
-        lowest = float(np.mean(model_height)) * scale
+        lowest = 0.0
         if floor is not None:
             lowest = max(lowest, float(np.max(floor[frames] - rest + offset[:, 2] * on_ball)))
         height = np.full(count, lowest)

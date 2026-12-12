@@ -230,7 +230,9 @@ def feet_on_contacts(rig, task, frames=None):
     a planted point went from where it was planted at most (cm; it slides only towards a key pose where the foot is
     elsewhere), "sink": how far an ankle or a ball of the foot went below its rest height at most (cm), "roll": how
     far a foot rolled on its side during a contact at most (deg: one edge of the sole going into the ground),
-    "steps": contact steps measured}. frames: the frames to look at (default: those written)."""
+    "hover": how far above its rest height a planted point stays during a whole contact at most (cm: the lowest it
+    gets in the contact; a foot put on the ground gets there), "steps": contact steps measured}. frames: the frames
+    to look at (default: those written)."""
     profile = rig.data.interpose_profile.to_core()
     planted = task.planted[-1]
     scene = bpy.context.scene
@@ -256,8 +258,9 @@ def feet_on_contacts(rig, task, frames=None):
         for side in banks:
             banks[side].append(_foot_bank(rig, bones[(side, "heel")]))
     scene.frame_set(original)
-    slide = sink = drift = roll = 0.0
+    slide = sink = drift = roll = hover = 0.0
     steps = 0
+    to_world = rig.interpose.model_armature.matrix_world
     for side, bank in banks.items():
         kinds = planted.points.get(side, {})
         run = []
@@ -268,8 +271,17 @@ def feet_on_contacts(rig, task, frames=None):
                 roll = max(roll, max(run) - min(run))
                 run = []
     for (side, key), points in where.items():
-        sink = max(sink, max(rest[(side, key)] - (rig.interpose.model_armature.matrix_world @ p).z
-                             for p in points) * 100)
+        sink = max(sink, max(rest[(side, key)] - (to_world @ p).z for p in points) * 100)
+    for side in ("L", "R"):
+        kinds = {frame: kind for frame, (kind, _where) in planted.points.get(side, {}).items()}
+        run = []
+        for i, frame in enumerate(frames + [None]):
+            if frame in kinds and (side, "heel") in where:
+                key = "toe" if kinds[frame] == "toe" and (side, "toe") in where else "heel"
+                run.append((to_world @ where[(side, key)][i]).z - rest[(side, key)])
+            elif run:
+                hover = max(hover, min(run) * 100)
+                run = []
     for side in ("L", "R"):
         # The point planted on each frame in contact: "heel" (the ankle) or "toe" (the ball of the foot)
         kinds = {frame: kind for frame, (kind, _where) in planted.points.get(side, {}).items()}
@@ -289,13 +301,14 @@ def feet_on_contacts(rig, task, frames=None):
             if since is None or since[0] is not points:
                 since = (points, i - 1)
             drift = max(drift, (points[i] - since[0][since[1]]).length * 100)
-    return {"slide": slide, "drift": drift, "sink": sink, "roll": roll, "steps": steps}
+    return {"slide": slide, "drift": drift, "sink": sink, "roll": roll, "hover": hover, "steps": steps}
 
 
-def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, roll=1.0, frames=None, require_contacts=True):
+def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, roll=1.0, hover=0.5, frames=None,
+               require_contacts=True):
     """The feet planted by the last generation: they hold during the contacts (cm per frame), don't roll on their side
-    (deg) and don't go through the ground (cm below their rest height). require_contacts: off, a motion the model
-    gives no contact in is only reported."""
+    (deg), are on the ground during each contact (cm above their rest height at the lowest) and don't go through it
+    (cm below their rest height). require_contacts: off, a motion the model gives no contact in is only reported."""
     planted = task.planted[-1] if task.planted else None
     checks.check(planted is not None and planted.planted,
                  f"{label}: {planted.note if planted is not None else 'no planting'}")
@@ -304,7 +317,8 @@ def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, roll=1.0, frames=N
     feet = feet_on_contacts(rig, task, frames)
     print(f"FINDING {label}: during {feet['steps']} contact steps the planted points move {feet['slide']:.3f} cm "
           f"per frame at most, {feet['drift']:.2f} cm from where they were planted at most, {feet['sink']:.2f} cm "
-          f"below their rest height at most, the feet roll {feet['roll']:.2f} deg at most; prediction "
+          f"below their rest height at most, {feet['hover']:.2f} cm above the ground through a whole contact at "
+          f"most, the feet roll {feet['roll']:.2f} deg at most; prediction "
           f"{planted.prediction * 100:.2f} cm from the rig")
     if not feet["steps"] and not require_contacts:
         print(f"FINDING {label}: the model gives no foot contact in this motion")
@@ -314,6 +328,7 @@ def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, roll=1.0, frames=N
                  f"(cm per frame)")
     checks.below(feet["roll"], roll, f"{label}: the feet don't roll on their side during a contact (deg)")
     checks.below(feet["sink"], sink, f"{label}: the feet don't go through the ground (cm)")
+    checks.below(feet["hover"], hover, f"{label}: the feet are on the ground during each contact (cm above it)")
     # Drawn in the viewport: on each contact frame, the bright ring under the planted heel or ball of the foot
     from interpose import contact_draw, path_track
     profile = rig.data.interpose_profile.to_core()

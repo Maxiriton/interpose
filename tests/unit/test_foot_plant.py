@@ -608,23 +608,44 @@ class TestPlant(unittest.TestCase):
         np.testing.assert_allclose(after["ankle"], np.broadcast_to(after["ankle"][key], (count, 3)), atol=1e-9)
 
     def test_planted_height_still(self):
-        """The model's heels below their rest height, by more on some frames than on others: the rig's planted ankle
-        stays at one height, as low as the floor lets it be on every frame (the floor doesn't lift it here and there)"""
+        """The model's feet below or above their rest height during a contact without a key pose, by more on some
+        frames than on others: the rig's planted ankle stays on the ground, at its rest height"""
         count = self.count
         rotations, hips = standing(count)
+        contacts = {side: (np.ones(count, dtype=bool), None) for side in "LR"}
+        for base in (-0.01, 0.02):
+            heights = no_heights(count)
+            for side in "LR":
+                for key in ("heel", "toe"):
+                    heights[side][key][:, 2] = base + 0.008 * np.sin(np.arange(count) * 0.5)
+            result = fp.plant(self.rig, rotations, hips, FPS, contacts, np.zeros(count, dtype=bool), heights)
+            new, lowered = applied(rotations, hips, result, self.rig.scale)
+            points = self.rig.predict(new, lowered)
+            for leg in self.rig.legs:
+                ankle = points[leg.side]["ankle"]
+                np.testing.assert_allclose(ankle, np.broadcast_to(ankle[0], (count, 3)), atol=1e-9)
+                self.assertAlmostEqual(ankle[0, 2], leg.ankle_rest[2], places=9)
+
+    def test_floating_contact_on_ground(self):
+        """The model's feet 2 cm above the ground while it says they are down, no key pose (Kimodo's walk on the
+        Phase 1 rig): the rig's feet are put on the ground, the hips going down where the legs can't reach"""
+        count = self.count
+        rotations, hips = standing(count)
+        hips[:, 2] += 0.025               # the rig's feet 2 cm up
         heights = no_heights(count)
         for side in "LR":
             for key in ("heel", "toe"):
-                heights[side][key][:, 2] = -0.01 + 0.008 * np.sin(np.arange(count) * 0.5)
-        contacts = {side: (np.ones(count, dtype=bool), None) for side in "LR"}
+                heights[side][key][:, 2] = 0.025
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {side: (everywhere, everywhere) for side in "LR"}
         result = fp.plant(self.rig, rotations, hips, FPS, contacts, np.zeros(count, dtype=bool), heights)
         new, lowered = applied(rotations, hips, result, self.rig.scale)
         points = self.rig.predict(new, lowered)
         for leg in self.rig.legs:
-            ankle = points[leg.side]["ankle"]
-            np.testing.assert_allclose(ankle, np.broadcast_to(ankle[0], (count, 3)), atol=1e-9)
-            lowest = leg.ankle_rest[2] + self.rig.scale * np.max(heights[leg.side]["heel"][:, 2])
-            self.assertAlmostEqual(ankle[0, 2], lowest, places=9)
+            np.testing.assert_allclose(points[leg.side]["ankle"][:, 2], leg.ankle_rest[2], atol=1e-6)
+            np.testing.assert_allclose(points[leg.side]["ball"][:, 2], leg.ball_rest[2], atol=1e-6)
+        self.assertGreater(result.hips_drop, 0.019)
+        self.assertLess(result.missed, 1e-6)
 
     def test_not_straightened(self):
         """A leg isn't made straighter than STRAIGHTEST (or the model's, if straighter): the hips go down instead"""
