@@ -316,6 +316,16 @@ def _stance_progress(leg, heel, toe, start, end, model_feet, scale):
     return on_ball, np.concatenate(([0.0], np.cumsum(steps + SLIDE_STEP * scale)))
 
 
+def _nearest(where, count):
+    """Each of `count` frames' distance in frames to the nearest of the frames `where` (sorted, not empty), and that
+    one's index in `where`"""
+    index = np.arange(count)
+    after = np.clip(np.searchsorted(where, index), 0, len(where) - 1)
+    before = np.clip(after - 1, 0, len(where) - 1)
+    pick = np.where(np.abs(index - where[before]) <= np.abs(index - where[after]), before, after)
+    return np.abs(index - where[pick]).astype(np.float64), pick
+
+
 def _interpolate_rotations(x, xp, rotations):
     """Rotations (n, 4) at x, slerped between `rotations` (m, 4) at xp (increasing), held beyond the ends"""
     rotations = quat.make_continuous(np.asarray(rotations, dtype=np.float64))
@@ -344,8 +354,10 @@ def _stance_turns(leg, points, heel, toe, fixed, start, end, model_feet, scale, 
     and never against the contact. It doesn't roll on its side, and its heading doesn't change but between fixed
     frames (as the planted point slides: _stance_targets). The toes lie flat on the ground while they are down (they
     bend at the ball of the foot as the heel lifts), and turn with the foot while only the heel is. On the fixed
-    frames the foot and the toes are as they are there, and how that differs from the above is carried between them.
-    Without toes, the heel down holds the foot flat."""
+    frames the foot and the toes are as they are there. How that differs from the above is carried between them, but
+    for a fixed frame with only the heel or the toes down: its pitch and its toes go to it next to it only (a key pose
+    pushing off from its toes doesn't lift the heel of the whole contact). Without toes, the heel down holds the foot
+    flat."""
     frames = np.arange(start, end)
     count = len(frames)
     on_ball, travel = _stance_progress(leg, heel, toe, start, end, model_feet, scale)
@@ -369,12 +381,18 @@ def _stance_turns(leg, points, heel, toe, fixed, start, end, model_feet, scale, 
     allowed = np.where(on_ball, np.minimum(pitch, 0.0), np.where(only_heel, np.maximum(pitch, 0.0), 0.0))
     flat_share = np.where(flat, 1.0, _smooth_weight(1.0 - _distance_to(flat) / (ramp + 1.0)))
     wanted = axis_angle(lateral, allowed * (1.0 - flat_share))
-    # As the fixed frames are: the heading theirs, the tilt's difference to the wanted one carried between them
+    # As the fixed frames are: the heading theirs, the tilt's difference to the wanted one carried between them; the
+    # pitch of a fixed frame with only the heel or the toes down eased in next to it only (the contacts decide it)
     anchors = np.flatnonzero(np.asarray(fixed, dtype=bool)[frames])
     if len(anchors):
         held = np.interp(travel, travel[anchors], heading[anchors])
         residual = quat.multiply(tilt[anchors], quat.conjugate(wanted[anchors]))
-        wanted = quat.multiply(_interpolate_rotations(travel, travel[anchors], residual), wanted)
+        eased = np.where(flat[anchors], 0.0, _twist_angle(residual, lateral[anchors]))
+        carried = quat.multiply(residual, quat.conjugate(axis_angle(lateral[anchors], eased)))
+        distance, nearest = _nearest(anchors, count)
+        near = _smooth_weight(1.0 - distance / (ramp + 1.0))
+        wanted = quat.multiply(quat.multiply(_interpolate_rotations(travel, travel[anchors], carried),
+                                             axis_angle(lateral, eased[nearest] * near)), wanted)
     else:
         held = np.full(count, float(np.mean(heading)))
     heading_turn = axis_angle(up, held)
@@ -382,29 +400,36 @@ def _stance_turns(leg, points, heel, toe, fixed, start, end, model_feet, scale, 
     toes = points.get("toes")
     if toes is None or leg.toes is None:
         return foot_turns, None
-    # The toes flat (at rest, the foot's heading), as the fixed frames have them; the foot's turn while they are up
+    # The toes flat (at rest, the foot's heading), as the fixed frames have them (next to them only where only the
+    # heel or the toes are down on them: toes bent into the ground there would raise the whole contact off it); the
+    # foot's turn while they are up
     toe_turn = quat.multiply(toes[frames], quat.conjugate(np.asarray(leg.toes.rig_rest, dtype=np.float64)))
-    toe_wanted = np.tile((1.0, 0.0, 0.0, 0.0), (count, 1))
+    identity = np.tile((1.0, 0.0, 0.0, 0.0), (count, 1))
+    toe_wanted = identity
     if len(anchors):
         toe_tilt = quat.multiply(axis_angle(up[anchors], -held[anchors]), toe_turn[anchors])
-        toe_wanted = _interpolate_rotations(travel, travel[anchors], toe_tilt)
+        toe_wanted = _interpolate_rotations(travel, travel[anchors],
+                                            np.where(flat[anchors][:, None], toe_tilt, identity[anchors]))
+        toe_wanted = quat.slerp(toe_wanted, toe_tilt[nearest], (near * ~flat[anchors][nearest])[:, None])
     flat_toes = quat.multiply(quat.multiply(heading_turn, toe_wanted), quat.conjugate(toe_turn))
     toes_share = np.where(toe_down, 1.0, _smooth_weight(1.0 - _distance_to(toe_down) / (ramp + 1.0)))
     return foot_turns, quat.slerp(foot_turns, flat_toes, toes_share[:, None])
 
 
-def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale, floor=None):
+def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale, ramp, floor=None):
     """The ankle's target on each frame of one stance [start, end), (n, 3). points: the leg's predicted points. heel /
     toe: contacts (T bools). fixed: frames that must not change (T bools). model_feet: {"heel", "toe": (T, 3) the
-    model joints' positions or None, "heel_rest", "toe_rest": their rest heights}. floor: the lowest heights the
-    ankle may have (T, _floor), or None.
+    model joints' positions or None, "heel_rest", "toe_rest": their rest heights}. ramp: frames over which the
+    height goes to a fixed frame's. floor: the lowest heights the ankle may have (T, _floor), or None.
     The planted point doesn't move: the ankle while the heel is down, the ball of the foot while only the toes are.
     Where it changes, the foot turns around the ball of the foot, which stays where it is; the height above its rest
     carries over. It moves only to meet the rig's point on the fixed frames (key poses, the motion around a
     regenerated segment): between two of them, as the model's planted joint travels (a shuffle towards a key pose),
-    nowhere else. Without a fixed frame, it is where the rig's point is on average, at the model's joint's height
-    above its rest (scaled) on average, and no lower than the floor lets it be on any frame of the stance (the floor
-    raising it on some frames only would move it)."""
+    nowhere else; at the height their foot's lowest point has above the ground, going to theirs next to them (a key
+    pose on tiptoe has its ball of the foot up: the foot lies on the ground before). Without a fixed frame, it is
+    where the rig's point is on average, at the model's joint's height above its rest (scaled) on average, and no
+    lower than the floor lets it be on any frame of the stance (the floor raising it on some frames only would move
+    it)."""
     frames = np.arange(start, end)
     count = len(frames)
     # The point planted: the ankle while the heel is down, else the ball of the foot
@@ -436,7 +461,10 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
     anchors = np.flatnonzero(np.asarray(fixed, dtype=bool)[frames])
     if len(anchors):
         place = np.stack([np.interp(travel, travel[anchors], place[anchors, axis]) for axis in range(2)], axis=-1)
-        height = np.interp(travel, travel[anchors], height[anchors])
+        clearance = ankle[anchors, 2] - _floor(leg, points, model_feet, scale, lifted=False)[frames][anchors]
+        distance, nearest = _nearest(anchors, count)
+        near = _smooth_weight(1.0 - distance / (ramp + 1.0))
+        height = np.interp(travel, travel[anchors], clearance) + near * (height[anchors] - clearance)[nearest]
     else:
         place = np.broadcast_to(place.mean(axis=0), (count, 2))
         lowest = float(np.mean(model_height)) * scale
@@ -448,12 +476,14 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
     return planted - offset * on_ball[:, None]
 
 
-def _floor(leg, points, model_feet, scale):
+def _floor(leg, points, model_feet, scale, lifted=True):
     """The lowest heights (T) the ankle may have: the ankle, the ball of the foot and the toe tip not lower than at
-    rest, unless the model's joints go lower than theirs (scaled)"""
-    floor = leg.ankle_rest[2] + np.minimum(0.0, _heights(model_feet, "heel") * scale)
+    rest, unless the model's joints go lower than theirs (scaled; not `lifted`: where the foot's lowest point is on
+    the ground)"""
+    lift = 1.0 if lifted else 0.0
+    floor = leg.ankle_rest[2] + np.minimum(0.0, _heights(model_feet, "heel") * scale * lift)
     if leg.ball is not None:
-        toe_lift = np.minimum(0.0, _heights(model_feet, "toe") * scale)
+        toe_lift = np.minimum(0.0, _heights(model_feet, "toe") * scale * lift)
         floor = np.maximum(floor, leg.ball_rest[2] + toe_lift - (points["ball"][:, 2] - points["ankle"][:, 2]))
         if points.get("tip") is not None:
             floor = np.maximum(floor, leg.tip_rest[2] + toe_lift - (points["tip"][:, 2] - points["ankle"][:, 2]))
@@ -557,7 +587,7 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
         stances[leg.side] = len(runs)
         for start, end in runs:
             ankle_target = _stance_targets(leg, leg_points, heel, toe, fixed, start, end, model_feet[leg.side],
-                                           scale, floor)
+                                           scale, ramp, floor)
             correction[start:end] = ankle_target - ankle[start:end]
             # Faded out around the stance, from its ends' corrections
             for edge, direction in ((start, -1), (end - 1, 1)):

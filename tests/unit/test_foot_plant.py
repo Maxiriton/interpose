@@ -497,6 +497,116 @@ class TestPlant(unittest.TestCase):
             np.testing.assert_allclose(after["ball"], np.broadcast_to(leg.ball_rest, (count, 3)), atol=1e-6)
         self.assertGreater(points["L"]["ankle"][35, 2], self.rig.legs[0].ankle_rest[2] + 0.02)
 
+    def test_key_pose_pushing_off(self):
+        """A contact ending on a key pose that pushes off from the toes, the heel up and the toes bent into the
+        ground, a few frames after the heel starts to lift (the Phase 1 rig with Kimodo): before that the foot and
+        the toes lie flat on the ground, the foot isn't raised off it; they go to the key pose next to it only"""
+        self.rig = with_toes(self.rig)
+        count = self.count
+        rotations, hips = standing(count)
+        key = 40
+        lift = np.zeros(count)
+        lift[38:41] = (0.1, 0.2, 0.35)   # the heel lifting, up 0.35 rad on the key pose
+        rotations["LeftFoot"] = turn_x(lift)
+        toes = np.zeros(count)
+        toes[key] = 0.3                   # the key pose's toes bent into the ground
+        rotations["LeftToeBase"] = turn_x(toes)
+        rotations["RightToeBase"] = turn_x(np.zeros(count))
+        heel = np.zeros(count, dtype=bool)
+        heel[:38] = True
+        toe = np.zeros(count, dtype=bool)
+        toe[:41] = True
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (heel, toe), "R": (everywhere, everywhere)}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[key] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        after = self.rig.predict(new, lowered)["L"]
+        leg = self.rig.legs[0]
+        far = slice(0, 32)
+        for orientations, rest in ((after["foot"], leg.foot.rig_rest), (after["toes"], leg.toes.rig_rest)):
+            dots = np.abs(np.sum(orientations[far] * np.asarray(rest), axis=-1))
+            np.testing.assert_allclose(dots, 1.0, atol=1e-9)
+        # On the ground, still (where the key pose's ball of the foot puts it: its foot turns around the ankle)
+        np.testing.assert_allclose(after["ankle"][far, 2], leg.ankle_rest[2], atol=1e-6)
+        np.testing.assert_allclose(after["ankle"][far], np.broadcast_to(after["ankle"][0], (32, 3)), atol=1e-9)
+        # The key pose as it is
+        before = self.rig.predict(rotations, hips)["L"]
+        np.testing.assert_allclose(after["ankle"][key], before["ankle"][key], atol=1e-9)
+
+    def test_key_pose_on_tiptoe(self):
+        """A contact ending on a key pose on tiptoe: the heel up, the toes bent into the ground, the hips raised so
+        that the toes' tip is on the ground and the ball of the foot above it. Before that the foot lies flat on the
+        ground (it doesn't hover at the key pose's ball of the foot's height); it rises to the key pose next to it"""
+        self.rig = with_toes(self.rig)
+        count = self.count
+        rotations, hips = standing(count)
+        leg = self.rig.legs[0]
+        for prefix in ("Left", "Right"):     # the knees bent a little
+            rotations[f"{prefix}Leg"] = turn_x(np.full(count, -0.3))
+            rotations[f"{prefix}Shin"] = turn_x(np.full(count, 0.3))
+        hips[:, 2] -= (np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle)) * (1.0 - np.cos(0.3)) / self.rig.scale
+        key = 40
+        lift = np.zeros(count)
+        lift[38:41] = (0.1, 0.2, 0.35)
+        rotations["LeftFoot"] = turn_x(lift)
+        toes = np.zeros(count)
+        toes[36:41] = (0.1, 0.2, 0.3, 0.4, 0.5)
+        rotations["LeftToeBase"] = turn_x(toes)
+        rotations["RightToeBase"] = turn_x(np.zeros(count))
+        tip = self.rig.predict(rotations, hips)["L"]["tip"][key, 2]
+        hips[:, 2] += (leg.tip_rest[2] - tip) * fp._smooth_weight((np.arange(count) - 36.0) / 4.0) / self.rig.scale
+        before = self.rig.predict(rotations, hips)["L"]
+        self.assertAlmostEqual(before["tip"][key, 2], leg.tip_rest[2], places=9)
+        self.assertGreater(before["ball"][key, 2] - leg.ball_rest[2], 0.02)
+        heel = np.zeros(count, dtype=bool)
+        heel[:38] = True
+        toe = np.zeros(count, dtype=bool)
+        toe[:41] = True
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (heel, toe), "R": (everywhere, everywhere)}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[key] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        after = self.rig.predict(new, lowered)["L"]
+        far = slice(0, 32)
+        np.testing.assert_allclose(after["ankle"][far, 2], leg.ankle_rest[2], atol=1e-6)
+        np.testing.assert_allclose(after["ankle"][far], np.broadcast_to(after["ankle"][0], (32, 3)), atol=1e-9)
+        np.testing.assert_allclose(after["ankle"][key], before["ankle"][key], atol=1e-9)
+        # Rising to it no faster than the model's foot, never through the ground, the leg reaching
+        steps = np.linalg.norm(np.diff(after["ankle"][30:key + 1], axis=0), axis=-1)
+        self.assertLess(np.max(steps), np.max(np.linalg.norm(np.diff(before["ankle"][30:key + 1], axis=0), axis=-1)))
+        self.assertGreater(np.min(after["tip"][:key + 1, 2] - leg.tip_rest[2]), -1e-6)
+        self.assertLess(result.missed, 1e-6)
+
+    def test_flat_key_pose_held(self):
+        """A key pose with the heel and the toes down, its foot and toes a little turned: the foot and the toes stay
+        as the key pose has them over the whole contact"""
+        self.rig = with_toes(self.rig)
+        count = self.count
+        rotations, hips = standing(count)
+        key = 30
+        pitch = np.zeros(count)
+        pitch[key] = -0.05                # the toes up a little
+        rotations["LeftFoot"] = turn_x(pitch)
+        toes = np.zeros(count)
+        toes[key] = -0.1
+        rotations["LeftToeBase"] = turn_x(toes)
+        rotations["RightToeBase"] = turn_x(np.zeros(count))
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (everywhere, everywhere), "R": (everywhere, everywhere)}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[key] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        after = self.rig.predict(new, lowered)["L"]
+        for name in ("foot", "toes"):
+            dots = np.abs(np.sum(after[name] * after[name][key], axis=-1))
+            np.testing.assert_allclose(dots, 1.0, atol=1e-9)
+        np.testing.assert_allclose(after["ankle"], np.broadcast_to(after["ankle"][key], (count, 3)), atol=1e-9)
+
     def test_planted_height_still(self):
         """The model's heels below their rest height, by more on some frames than on others: the rig's planted ankle
         stays at one height, as low as the floor lets it be on every frame (the floor doesn't lift it here and there)"""
