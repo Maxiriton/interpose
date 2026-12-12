@@ -210,13 +210,27 @@ def rig_keys(rig):
     return keys
 
 
+def _foot_bank(rig, bone_name):
+    """How far a foot's read bone is rolled on its side from its rest (deg): its crosswise axis on the ground at rest
+    (across its heading), tilted out of level"""
+    from mathutils import Vector
+    import math
+    rotation = rig.matrix_world.to_3x3().normalized()
+    rest = rotation @ rig.data.bones[bone_name].matrix_local.to_3x3()
+    turn = (rotation @ rig.pose.bones[bone_name].matrix.to_3x3()) @ rest.inverted()
+    forward = rest @ Vector((0.0, 1.0, 0.0))
+    crosswise = Vector((forward.x, forward.y, 0.0)).cross(Vector((0.0, 0.0, 1.0))).normalized()
+    return math.degrees(math.asin(max(-1.0, min(1.0, (turn @ crosswise).z))))
+
+
 def feet_on_contacts(rig, task, frames=None):
     """How the rig's feet stay on the ground during the contacts the last generation planted (task.planted):
     {"slide": the largest step of a planted point (cm per frame): of an ankle while its heel is down, of a ball of the
     foot while only its toes are and where the heel lifts or comes down (the foot turns around it), "drift": how far
     a planted point went from where it was planted at most (cm; it slides only towards a key pose where the foot is
-    elsewhere), "sink": how far an ankle or a ball of the foot went below its rest height at most (cm), "steps":
-    contact steps measured}. frames: the frames to look at (default: those written)."""
+    elsewhere), "sink": how far an ankle or a ball of the foot went below its rest height at most (cm), "roll": how
+    far a foot rolled on its side during a contact at most (deg: one edge of the sole going into the ground),
+    "steps": contact steps measured}. frames: the frames to look at (default: those written)."""
     profile = rig.data.interpose_profile.to_core()
     planted = task.planted[-1]
     scene = bpy.context.scene
@@ -231,6 +245,7 @@ def feet_on_contacts(rig, task, frames=None):
                 bones[(side, key)] = binding.read_bone
     rest = {k: (rig.matrix_world @ rig.data.bones[name].head_local).z for k, name in bones.items()}
     where = {k: [] for k in bones}
+    banks = {side: [] for side in ("L", "R") if (side, "heel") in bones}
     original = scene.frame_current
     # In the model armature's space, where the model's joints are given
     to_model = rig.interpose.model_armature.matrix_world.inverted()
@@ -238,9 +253,20 @@ def feet_on_contacts(rig, task, frames=None):
         scene.frame_set(frame)
         for k, name in bones.items():
             where[k].append(to_model @ rig.matrix_world @ rig.pose.bones[name].head)
+        for side in banks:
+            banks[side].append(_foot_bank(rig, bones[(side, "heel")]))
     scene.frame_set(original)
-    slide = sink = drift = 0.0
+    slide = sink = drift = roll = 0.0
     steps = 0
+    for side, bank in banks.items():
+        kinds = planted.points.get(side, {})
+        run = []
+        for i, frame in enumerate(frames + [None]):
+            if frame in kinds:
+                run.append(bank[i])
+            elif run:
+                roll = max(roll, max(run) - min(run))
+                run = []
     for (side, key), points in where.items():
         sink = max(sink, max(rest[(side, key)] - (rig.interpose.model_armature.matrix_world @ p).z
                              for p in points) * 100)
@@ -263,13 +289,13 @@ def feet_on_contacts(rig, task, frames=None):
             if since is None or since[0] is not points:
                 since = (points, i - 1)
             drift = max(drift, (points[i] - since[0][since[1]]).length * 100)
-    return {"slide": slide, "drift": drift, "sink": sink, "steps": steps}
+    return {"slide": slide, "drift": drift, "sink": sink, "roll": roll, "steps": steps}
 
 
-def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, require_contacts=True):
-    """The feet planted by the last generation: they hold during the contacts (cm per frame) and don't go through
-    the ground (cm below their rest height). require_contacts: off, a motion the model gives no contact in is only
-    reported."""
+def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, roll=1.0, frames=None, require_contacts=True):
+    """The feet planted by the last generation: they hold during the contacts (cm per frame), don't roll on their side
+    (deg) and don't go through the ground (cm below their rest height). require_contacts: off, a motion the model
+    gives no contact in is only reported."""
     planted = task.planted[-1] if task.planted else None
     checks.check(planted is not None and planted.planted,
                  f"{label}: {planted.note if planted is not None else 'no planting'}")
@@ -278,13 +304,15 @@ def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, requi
     feet = feet_on_contacts(rig, task, frames)
     print(f"FINDING {label}: during {feet['steps']} contact steps the planted points move {feet['slide']:.3f} cm "
           f"per frame at most, {feet['drift']:.2f} cm from where they were planted at most, {feet['sink']:.2f} cm "
-          f"below their rest height at most; prediction {planted.prediction * 100:.2f} cm from the rig")
+          f"below their rest height at most, the feet roll {feet['roll']:.2f} deg at most; prediction "
+          f"{planted.prediction * 100:.2f} cm from the rig")
     if not feet["steps"] and not require_contacts:
         print(f"FINDING {label}: the model gives no foot contact in this motion")
         return feet
     checks.check(feet["steps"] > 0, f"{label}: the feet have contacts")
     checks.below(feet["slide"], slide, f"{label}: the feet stay planted, the heel lifting or coming down too "
                  f"(cm per frame)")
+    checks.below(feet["roll"], roll, f"{label}: the feet don't roll on their side during a contact (deg)")
     checks.below(feet["sink"], sink, f"{label}: the feet don't go through the ground (cm)")
     # Drawn in the viewport: on each contact frame, the bright ring under the planted heel or ball of the foot
     from interpose import contact_draw, path_track

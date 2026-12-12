@@ -48,8 +48,40 @@ def rig_legs(thigh=0.42, shin=0.40, ankle_height=0.08, scale=0.8, toes=True):
 
 def turn_x(angles):
     """Rotations (T, 4) around X"""
+    return turn_around((1.0, 0.0, 0.0), angles)
+
+
+def turn_around(axis, angles):
+    """Rotations (T, 4) around an axis"""
     angles = np.asarray(angles, dtype=np.float64)
-    return fp.axis_angle(np.broadcast_to((1.0, 0.0, 0.0), angles.shape + (3,)), angles)
+    return fp.axis_angle(np.broadcast_to(axis, angles.shape + (3,)), angles)
+
+
+def with_toes(rig):
+    """The rig's legs with toes read (a bone 6 cm long, flat forward from the ball of the foot)"""
+    for leg in rig.legs:
+        leg.toes = fp.Bone(f"{'Left' if leg.side == 'L' else 'Right'}ToeBase", fp.REST_OFFSET,
+                           pointing((0.0, -1.0, 0.0)), pointing((0.0, -1.0, 0.0)))
+        leg.tip = (0.0, 0.06, 0.0)
+        leg.tip_rest = tuple(np.array(leg.ball_rest) + (0.0, -0.06, 0.0))
+    return rig
+
+
+def bump(count, start, end, amount):
+    """0 but on [start, end), where it rises to `amount` and comes back"""
+    values = np.zeros(count)
+    values[start:end] = amount * np.sin(np.pi * np.arange(end - start) / (end - start - 1))
+    return values
+
+
+def foot_frame(leg, orientations):
+    """A foot's (forward on the ground, crosswise axis) (T, 3) for its orientations: they turn from the rest ones"""
+    turn = quat.multiply(orientations, quat.conjugate(np.asarray(leg.foot.rig_rest)))
+    forward = quat.rotate(np.asarray(leg.foot.rig_rest), (0.0, 1.0, 0.0)) * (1.0, 1.0, 0.0)
+    lateral = np.cross(forward, (0.0, 0.0, 1.0))
+    count = len(orientations)
+    return (quat.rotate(turn, np.broadcast_to(fp._unit(forward), (count, 3))),
+            quat.rotate(turn, np.broadcast_to(fp._unit(lateral), (count, 3))))
 
 
 def walk(count=60, speed=1.6):
@@ -404,6 +436,85 @@ class TestPlant(unittest.TestCase):
         leg = self.rig.legs[0]
         np.testing.assert_allclose(after["ball"], np.broadcast_to(leg.ball_rest, (count, 3)), atol=1e-6)
         np.testing.assert_allclose(after["ankle"], np.broadcast_to(leg.ankle_rest, (count, 3)), atol=1e-6)
+
+    def test_foot_not_rolled(self):
+        """The model's foot rolling on its side one way then the other while its heel lifts (Kimodo, Storm), then
+        while its toes lift: the rig's foot only turns around the ball of the foot, then around the heel, as much as
+        the model's pitches; it never rolls (one edge of the sole would go into the ground)"""
+        count = self.count
+        rotations, hips = standing(count)
+        roll = bump(count, 10, 25, 0.2) - bump(count, 25, 40, 0.2) + bump(count, 40, 55, 0.15)
+        pitch = bump(count, 10, 25, 0.3) - bump(count, 40, 55, 0.2)   # the heel up, then the toes up
+        rotations["LeftFoot"] = quat.multiply(turn_around((0.0, 1.0, 0.0), roll), turn_x(pitch))
+        heel = np.ones(count, dtype=bool)
+        toe = np.ones(count, dtype=bool)
+        heel[10:25] = False
+        toe[40:55] = False
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (heel, toe), "R": (everywhere, everywhere)}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[[0, count - 1]] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        self.assertLess(result.missed, 1e-9)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        after = self.rig.predict(new, lowered)["L"]
+        leg = self.rig.legs[0]
+        forward, lateral = foot_frame(leg, after["foot"])
+        np.testing.assert_allclose(lateral[:, 2], 0.0, atol=1e-9)    # level crosswise: no roll
+        np.testing.assert_allclose(forward[:, 0], 0.0, atol=1e-9)    # the heading held
+        # The ball of the foot planted while the heel lifts, the ankle while the toes do
+        np.testing.assert_allclose(after["ball"][:40], np.broadcast_to(leg.ball_rest, (40, 3)), atol=1e-6)
+        np.testing.assert_allclose(after["ankle"][25:], np.broadcast_to(leg.ankle_rest, (count - 25, 3)), atol=1e-6)
+        # Pitched as the model's foot: the heel up on frame 17, the toes up on frame 47
+        self.assertGreater(after["ankle"][17, 2], leg.ankle_rest[2] + 0.02)
+        self.assertGreater(after["ball"][47, 2], leg.ball_rest[2] + 0.015)
+
+    def test_toes_flat(self):
+        """The model's toes bent into the ground while its foot is flat, and as its heel lifts (ARDY): the rig's toes
+        lie flat on the ground, bending at the ball of the foot, and the foot isn't raised off the ground by them"""
+        self.rig = with_toes(self.rig)
+        count = self.count
+        rotations, hips = standing(count)
+        bent = np.full(count, 0.5)   # toes down
+        bent[[0, count - 1]] = 0.0   # the key poses' toes flat
+        for prefix in ("Left", "Right"):
+            rotations[f"{prefix}ToeBase"] = turn_x(bent)
+        rotations["LeftFoot"] = turn_x(bump(count, 25, 45, 0.4))   # the heel lifts
+        heel = np.ones(count, dtype=bool)
+        heel[25:45] = False
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (heel, everywhere), "R": (everywhere, everywhere)}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[[0, count - 1]] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        points = self.rig.predict(new, lowered)
+        for leg in self.rig.legs:
+            after = points[leg.side]
+            dots = np.abs(np.sum(after["toes"] * np.asarray(leg.toes.rig_rest), axis=-1))
+            np.testing.assert_allclose(dots, 1.0, atol=1e-9)
+            np.testing.assert_allclose(after["tip"][:, 2], leg.tip_rest[2], atol=1e-6)
+            np.testing.assert_allclose(after["ball"], np.broadcast_to(leg.ball_rest, (count, 3)), atol=1e-6)
+        self.assertGreater(points["L"]["ankle"][35, 2], self.rig.legs[0].ankle_rest[2] + 0.02)
+
+    def test_planted_height_still(self):
+        """The model's heels below their rest height, by more on some frames than on others: the rig's planted ankle
+        stays at one height, as low as the floor lets it be on every frame (the floor doesn't lift it here and there)"""
+        count = self.count
+        rotations, hips = standing(count)
+        heights = no_heights(count)
+        for side in "LR":
+            for key in ("heel", "toe"):
+                heights[side][key][:, 2] = -0.01 + 0.008 * np.sin(np.arange(count) * 0.5)
+        contacts = {side: (np.ones(count, dtype=bool), None) for side in "LR"}
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, np.zeros(count, dtype=bool), heights)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        points = self.rig.predict(new, lowered)
+        for leg in self.rig.legs:
+            ankle = points[leg.side]["ankle"]
+            np.testing.assert_allclose(ankle, np.broadcast_to(ankle[0], (count, 3)), atol=1e-9)
+            lowest = leg.ankle_rest[2] + self.rig.scale * np.max(heights[leg.side]["heel"][:, 2])
+            self.assertAlmostEqual(ankle[0, 2], lowest, places=9)
 
     def test_not_straightened(self):
         """A leg isn't made straighter than STRAIGHTEST (or the model's, if straighter): the hips go down instead"""
