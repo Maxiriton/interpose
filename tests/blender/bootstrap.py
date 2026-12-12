@@ -277,8 +277,8 @@ def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, requi
         return None
     feet = feet_on_contacts(rig, task, frames)
     print(f"FINDING {label}: during {feet['steps']} contact steps the planted points move {feet['slide']:.3f} cm "
-          f"per frame at most, {feet['drift']:.2f} cm from where they were planted at most, {feet['sink']:.2f} cm below "
-          f"their rest height at most; prediction {planted.prediction * 100:.2f} cm from the rig")
+          f"per frame at most, {feet['drift']:.2f} cm from where they were planted at most, {feet['sink']:.2f} cm "
+          f"below their rest height at most; prediction {planted.prediction * 100:.2f} cm from the rig")
     if not feet["steps"] and not require_contacts:
         print(f"FINDING {label}: the model gives no foot contact in this motion")
         return feet

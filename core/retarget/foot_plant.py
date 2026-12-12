@@ -10,12 +10,15 @@ the motion alone (`RigLegs.predict`), without evaluating the rig. `plant` then c
   comes down; it slides only to meet the rig's foot on the key poses, where the model's foot moves between them;
 - the ankle and the ball of the foot never go lower than at rest (unless the model's go lower than theirs);
 - where a leg can't reach its foot, the hips are lowered (height only, smoothly: the path on the ground is kept);
+- during a contact the foot doesn't turn either: its heading is held, and it stays flat while the heel and the toes
+  are down; while only one of them is, it tilts as the model's does (the heel lifting), never against the contact;
+  the toes turn with it;
 - the legs are put there by a two-bone IK on the thigh and the shin, in the knee's plane; the foot keeps its
   orientation (poses are rotations from rest in world space: turning the thigh doesn't turn the foot);
 - the fixed frames (key poses, the motion around a regenerated segment) never change: a contact through one is planted
   where the rig's foot is there, the corrections fade out next to them.
-Only the thighs' and shins' rotations and the root's height change. Positions are in the model armature's space
-(Blender conventions, Z up, its ground at z = 0), in meters, which is the character's ground frame.
+Only the thighs', shins', feet's and toes' rotations and the root's height change. Positions are in the model
+armature's space (Blender conventions, Z up, its ground at z = 0), in meters, which is the character's ground frame.
 """
 from __future__ import annotations
 
@@ -257,7 +260,8 @@ def model_positions(names, parents, rest_heads, rotations, root_positions):
 
 @dataclass
 class PlantResult:
-    """thigh / shin rotations from rest {joint: (T, 4)} for the legs' joints, root height change (T) (model's size),
+    """thigh / shin rotations from rest {joint: (T, 4)} for the legs' joints (and the feet's and toes' joints, when a
+    foot was held still), root height change (T) (model's size),
     and what was done: stances (contacts planted) per side, the hips lowered at most (m, rig's size), the ankles'
     largest correction (m), the IK's misses (m: a target out of reach even with the hips lowered)"""
     rotations: dict
@@ -295,6 +299,74 @@ def _heights(model_feet, key):
     return np.asarray(where)[:, 2] - model_feet[f"{key}_rest"]
 
 
+def _stance_progress(leg, heel, toe, start, end, model_feet, scale):
+    """One stance [start, end): (on_ball (n bools): the ball of the foot planted rather than the ankle (only the toes
+    down), travel (n): how far the model's planted joint went on the ground since the stance began, scaled to the
+    rig, plus SLIDE_STEP per frame)"""
+    frames = np.arange(start, end)
+    use_ball = leg.ball is not None and model_feet.get("toe") is not None
+    on_ball = np.array([use_ball and not heel[f] and toe is not None and bool(toe[f]) for f in frames], dtype=bool)
+    model = scale * np.asarray(model_feet["heel"], dtype=np.float64)[frames]
+    if use_ball:
+        model = np.where(on_ball[:, None], scale * np.asarray(model_feet["toe"], dtype=np.float64)[frames], model)
+    steps = np.linalg.norm(np.diff(model[:, :2], axis=0), axis=-1)
+    steps[on_ball[1:] != on_ball[:-1]] = 0.0   # another joint planted: not a slide
+    return on_ball, np.concatenate(([0.0], np.cumsum(steps + SLIDE_STEP * scale)))
+
+
+def _interpolate_rotations(x, xp, rotations):
+    """Rotations (n, 4) at x, slerped between `rotations` (m, 4) at xp (increasing), held beyond the ends"""
+    rotations = quat.make_continuous(np.asarray(rotations, dtype=np.float64))
+    index = np.clip(np.searchsorted(xp, x, side="right") - 1, 0, len(xp) - 1)
+    after = np.clip(index + 1, 0, len(xp) - 1)
+    span = xp[after] - xp[index]
+    t = np.clip(np.where(span > 0.0, (x - xp[index]) / np.where(span > 0.0, span, 1.0), 0.0), 0.0, 1.0)
+    return quat.slerp(rotations[index], rotations[after], t[:, None])
+
+
+def _stance_turns(leg, foot, heel, toe, fixed, start, end, model_feet, scale, ramp):
+    """The turns (n, 4), world, holding one stance's foot [start, end) still: applied before the rig foot's
+    orientations foot (T, 4) as predicted. The foot's heading doesn't change but between fixed frames (as the planted
+    point slides: _stance_targets). Its tilt is flat while the heel and the toes are down (or as on the fixed frames);
+    while only one of them is, it is the model's, eased in over `ramp` frames from the flat contact next to it, and
+    never against the contact: with only the toes down the heel isn't lower than flat, with only the heel down the
+    toes aren't. Without toes, the heel down holds the foot flat."""
+    frames = np.arange(start, end)
+    count = len(frames)
+    on_ball, travel = _stance_progress(leg, heel, toe, start, end, model_feet, scale)
+    has_toe = toe is not None and leg.ball is not None and model_feet.get("toe") is not None
+    heel_down = np.array([bool(heel[f]) for f in frames])
+    toe_down = np.array([bool(toe[f]) for f in frames]) if has_toe else heel_down
+    only_heel = heel_down & ~toe_down
+    flat = ~on_ball & ~only_heel
+    rest = np.asarray(leg.foot.rig_rest, dtype=np.float64)
+    forward_rest = quat.rotate(rest, np.array((0.0, 1.0, 0.0)))
+    up = np.broadcast_to((0.0, 0.0, 1.0), (count, 3))
+    # Each frame's turn from rest: a heading (around Z) after a tilt that keeps the rest heading
+    turn = quat.multiply(foot[frames], quat.conjugate(rest))
+    forward = quat.rotate(turn, np.broadcast_to(forward_rest, (count, 3)))
+    heading = np.unwrap(np.arctan2(forward[:, 1], forward[:, 0])) - np.arctan2(forward_rest[1], forward_rest[0])
+    tilt = quat.multiply(axis_angle(up, -heading), turn)
+    # The model's tilt where only the heel or the toes are down, its pitch (toes up > 0) kept from going against it
+    tilted = _unit(quat.rotate(tilt, np.broadcast_to(forward_rest, (count, 3))))
+    pitch = np.arcsin(np.clip(tilted[:, 2], -1.0, 1.0)) - np.arcsin(np.clip(_unit(forward_rest)[2], -1.0, 1.0))
+    against = np.where(on_ball, np.maximum(pitch, 0.0), np.where(only_heel, np.minimum(pitch, 0.0), 0.0))
+    lateral = np.broadcast_to(_unit(np.cross(forward_rest * (1.0, 1.0, 0.0), (0.0, 0.0, 1.0))), (count, 3))
+    model_tilt = quat.multiply(axis_angle(lateral, -against), tilt)
+    flat_share = np.where(flat, 1.0, _smooth_weight(1.0 - _distance_to(flat) / (ramp + 1.0)))
+    identity = np.tile((1.0, 0.0, 0.0, 0.0), (count, 1))
+    wanted = quat.slerp(model_tilt, identity, flat_share[:, None])
+    # As the fixed frames are: the heading theirs, the tilt's difference to the wanted one carried between them
+    anchors = np.flatnonzero(np.asarray(fixed, dtype=bool)[frames])
+    if len(anchors):
+        held = np.interp(travel, travel[anchors], heading[anchors])
+        residual = quat.multiply(tilt[anchors], quat.conjugate(wanted[anchors]))
+        wanted = quat.multiply(_interpolate_rotations(travel, travel[anchors], residual), wanted)
+    else:
+        held = np.full(count, float(np.mean(heading)))
+    return quat.multiply(quat.multiply(axis_angle(up, held), wanted), quat.conjugate(turn))
+
+
 def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale):
     """The ankle's target on each frame of one stance [start, end), (n, 3). points: the leg's predicted points. heel /
     toe: contacts (T bools). fixed: frames that must not change (T bools). model_feet: {"heel", "toe": (T, 3) the
@@ -307,23 +379,18 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
     above its rest (scaled) on average."""
     frames = np.arange(start, end)
     count = len(frames)
-    use_ball = leg.ball is not None and model_feet.get("toe") is not None
     # The point planted: the ankle while the heel is down, else the ball of the foot
-    on_ball = np.array([use_ball and not heel[f] and toe is not None and bool(toe[f]) for f in frames], dtype=bool)
+    on_ball, travel = _stance_progress(leg, heel, toe, start, end, model_feet, scale)
     ankle = points["ankle"][frames]
-    heel_model = scale * np.asarray(model_feet["heel"], dtype=np.float64)[frames]
-    if use_ball:
+    if leg.ball is not None and model_feet.get("toe") is not None:
         offset = quat.rotate(points["foot"][frames], np.broadcast_to(leg.ball, (count, 3)))
         predicted = np.where(on_ball[:, None], points["ball"][frames], ankle)
         rest = np.where(on_ball, leg.ball_rest[2], leg.ankle_rest[2])
-        model = np.where(on_ball[:, None], scale * np.asarray(model_feet["toe"], dtype=np.float64)[frames],
-                         heel_model)
         model_height = np.where(on_ball, _heights(model_feet, "toe")[frames], _heights(model_feet, "heel")[frames])
     else:
         offset = np.zeros((count, 3))
         predicted = ankle
         rest = np.full(count, float(leg.ankle_rest[2]))
-        model = heel_model
         model_height = _heights(model_feet, "heel")[frames]
     # Where the planted point changes, the ball of the foot stays: the heel lifting, the ball where the foot put it on
     # the frame before; the heel coming down, the ankle where the foot puts it then
@@ -340,9 +407,6 @@ def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale
     height = predicted[:, 2] - rest
     anchors = np.flatnonzero(np.asarray(fixed, dtype=bool)[frames])
     if len(anchors):
-        steps = np.linalg.norm(np.diff(model[:, :2], axis=0), axis=-1)
-        steps[on_ball[1:] != on_ball[:-1]] = 0.0   # another joint planted: not a slide
-        travel = np.concatenate(([0.0], np.cumsum(steps + SLIDE_STEP * scale)))
         place = np.stack([np.interp(travel, travel[anchors], place[anchors, axis]) for axis in range(2)], axis=-1)
         height = np.interp(travel, travel[anchors], height[anchors])
     else:
@@ -407,6 +471,35 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
     points = rig_legs.predict(rotations, hips_positions)
     ramp = max(1.0, RAMP_TIME * fps)
     fixed_fade = _smooth_weight(_distance_to(fixed) / ramp)
+
+    # The feet held still during the contacts (their toes turned with them), then the legs put under them
+    rotations = dict(rotations)
+    turned = set()
+    identity = np.array((1.0, 0.0, 0.0, 0.0))
+    for leg in rig_legs.legs:
+        heel, toe, down = cleaned(*contacts[leg.side])
+        turns = np.tile(identity, (count, 1))
+        for start, end in _runs(down):
+            turns[start:end] = _stance_turns(leg, points[leg.side]["foot"], heel, toe, fixed, start, end,
+                                             model_feet[leg.side], scale, ramp)
+            # Faded out around the stance, from its ends' turns
+            for edge, direction in ((start, -1), (end - 1, 1)):
+                for k in range(1, int(np.ceil(ramp)) + 1):
+                    frame = edge + direction * k
+                    if not 0 <= frame < count or down[frame]:
+                        break
+                    w = _smooth_weight(1.0 - k / (ramp + 1.0)) * fixed_fade[frame]
+                    turns[frame] = quat.multiply(quat.slerp(identity, turns[edge], w), turns[frame])
+        turns[fixed] = identity
+        if np.max(1.0 - np.abs(turns[:, 0]), initial=0.0) < 1e-12:
+            continue
+        for joint in (leg.foot.joint, leg.toe):
+            if joint is not None and joint in rotations and joint not in turned:
+                rotations[joint] = quat.multiply(turns, np.asarray(rotations[joint], dtype=np.float64))
+                turned.add(joint)
+    if turned:
+        points = rig_legs.predict(rotations, hips_positions)
+
     targets = {}
     floors = {}
     moved = {}
@@ -491,4 +584,6 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
         largest = max(largest, float(np.max(np.linalg.norm(target - leg_points["ankle"], axis=-1), initial=0.0)))
         result[leg.thigh.joint] = quat.make_continuous(thigh_rotations)
         result[leg.shin.joint] = quat.make_continuous(shin_rotations)
+    for joint in turned:
+        result[joint] = quat.make_continuous(rotations[joint])
     return PlantResult(result, lowered / scale, stances, float(np.max(lowered, initial=0.0)), largest, missed)

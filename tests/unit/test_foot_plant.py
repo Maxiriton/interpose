@@ -200,7 +200,8 @@ class TestPlant(unittest.TestCase):
         for leg in self.rig.legs:
             down = fp.clean_contacts(self.contacts[leg.side][0])
             np.testing.assert_allclose(points[leg.side]["ankle"][down, 2], leg.ankle_rest[2], atol=1e-9)
-        # The feet's orientations and the other joints don't change; the hips only go down
+        # The feet's orientations (still in the model's motion) and the other joints don't change; the hips only go
+        # down
         for name in ("LeftFoot", "RightFoot", "Hips"):
             self.assertNotIn(name, result.rotations)
         self.assertTrue((result.root_drop >= 0.0).all())
@@ -360,6 +361,49 @@ class TestPlant(unittest.TestCase):
         self.assertLess(steps[30:].max(), 2e-4)
         # During the shuffle, as fast as the model's foot (scaled), a little more for the slide it can't do still
         self.assertLess(steps[19:30].max(), 0.01 * self.rig.scale * 1.1)
+
+    def test_foot_held_flat(self):
+        """Heel and toes down, the model's foot turning and its toes lifting (Kimodo): the rig's foot doesn't turn"""
+        count = self.count
+        rotations, hips = standing(count)
+        t = np.arange(count) / (count - 1)
+        yaw = fp.axis_angle(np.broadcast_to((0.0, 0.0, 1.0), (count, 3)), 0.12 * np.sin(2.0 * np.pi * t))
+        rotations["LeftFoot"] = quat.multiply(yaw, turn_x(-0.17 * np.sin(np.pi * t) ** 2))
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {side: (everywhere, everywhere) for side in "LR"}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[[0, count - 1]] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        self.assertIn("LeftFoot", result.rotations)
+        self.assertNotIn("RightFoot", result.rotations)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        after = self.rig.predict(new, lowered)["L"]
+        leg = self.rig.legs[0]
+        dots = np.abs(np.sum(after["foot"] * np.asarray(leg.foot.rig_rest), axis=-1))
+        np.testing.assert_allclose(dots, 1.0, atol=1e-9)
+        np.testing.assert_allclose(after["ankle"], np.broadcast_to(leg.ankle_rest, (count, 3)), atol=1e-6)
+        np.testing.assert_allclose(after["ball"], np.broadcast_to(leg.ball_rest, (count, 3)), atol=1e-6)
+
+    def test_toes_not_against_contact(self):
+        """Only the toes down, the model's foot toes up (its contacts and its pose disagree): the rig's foot is flat,
+        rather than its toes lifting off the ground they are planted on"""
+        count = self.count
+        rotations, hips = standing(count)
+        pitch = np.zeros(count)
+        pitch[20:41] = -0.2 * np.sin(np.pi * np.arange(21) / 20)   # toes up
+        rotations["LeftFoot"] = turn_x(pitch)
+        heel = np.ones(count, dtype=bool)
+        heel[20:41] = False
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (heel, everywhere), "R": (everywhere, everywhere)}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[[0, count - 1]] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        after = self.rig.predict(new, lowered)["L"]
+        leg = self.rig.legs[0]
+        np.testing.assert_allclose(after["ball"], np.broadcast_to(leg.ball_rest, (count, 3)), atol=1e-6)
+        np.testing.assert_allclose(after["ankle"], np.broadcast_to(leg.ankle_rest, (count, 3)), atol=1e-6)
 
     def test_not_straightened(self):
         """A leg isn't made straighter than STRAIGHTEST (or the model's, if straighter): the hips go down instead"""
