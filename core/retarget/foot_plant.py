@@ -6,7 +6,8 @@ places than the model's: they slide while the model's are planted, and may sink.
 a known function of the model's pose and the rig's rest geometry, where the rig's feet land is computed here from
 the motion alone (`RigLegs.predict`), without evaluating the rig. `plant` then corrects the motion so that:
 - during each foot contact (from the model, or inferred from its feet), the foot stays where it is planted: the ankle
-  while the heel is down, the ball of the foot while only the toes are;
+  while the heel is down, the ball of the foot while only the toes are, which doesn't move when the heel lifts or
+  comes down; it slides only to meet the rig's foot on the key poses, where the model's foot moves between them;
 - the ankle and the ball of the foot never go lower than at rest (unless the model's go lower than theirs);
 - where a leg can't reach its foot, the hips are lowered (height only, smoothly: the path on the ground is kept);
 - the legs are put there by a two-bone IK on the thigh and the shin, in the knee's plane; the foot keeps its
@@ -44,6 +45,9 @@ STRAIGHTEST = 0.98
 STRAIGHT_KNEE = 0.01
 # Contacts shorter than this are ignored, and gaps shorter than this inside one are filled (frames)
 MIN_FRAMES = 2
+# A planted point going from where the rig's is on one fixed frame to where it is on the next slides as the model's
+# planted joint travels, plus this much per frame (m, model's size): it slides evenly when the model's joint is still
+SLIDE_STEP = 1e-4
 
 
 def _unit(v):
@@ -293,76 +297,60 @@ def _heights(model_feet, key):
 
 def _stance_targets(leg, points, heel, toe, fixed, start, end, model_feet, scale):
     """The ankle's target on each frame of one stance [start, end), (n, 3). points: the leg's predicted points. heel /
-    toe: contacts (T bools). model_feet: {"heel", "toe": (T, 3) the model joints' positions or None, "heel_rest",
-    "toe_rest": their rest heights}.
-    The planted point moves as the model's joint does, scaled to the rig: still while the model's foot is planted, and
-    the way it slides when it slides (a shuffle towards a key pose): only the slide the rig's proportions add goes."""
+    toe: contacts (T bools). fixed: frames that must not change (T bools). model_feet: {"heel", "toe": (T, 3) the
+    model joints' positions or None, "heel_rest", "toe_rest": their rest heights}.
+    The planted point doesn't move: the ankle while the heel is down, the ball of the foot while only the toes are.
+    Where it changes, the foot turns around the ball of the foot, which stays where it is; the height above its rest
+    carries over. It moves only to meet the rig's point on the fixed frames (key poses, the motion around a
+    regenerated segment): between two of them, as the model's planted joint travels (a shuffle towards a key pose),
+    nowhere else. Without a fixed frame, it is where the rig's point is on average, at the model's joint's height
+    above its rest (scaled) on average."""
     frames = np.arange(start, end)
+    count = len(frames)
     use_ball = leg.ball is not None and model_feet.get("toe") is not None
     # The point planted: the ankle while the heel is down, else the ball of the foot
-    on_ball = np.array([use_ball and not heel[f] and toe is not None and toe[f] for f in frames])
-    ankle, ball, foot = points["ankle"], points["ball"], points["foot"]
-    offset = quat.rotate(foot[frames], np.broadcast_to(leg.ball, (len(frames), 3))) if use_ball else None
-    model = {False: scale * np.asarray(model_feet["heel"])[frames],
-             True: scale * np.asarray(model_feet["toe"])[frames] if use_ball else None}
-
-    def predicted(i):
-        return ball[frames[i]] if on_ball[i] else ankle[frames[i]]
-
-    # Runs of the same planted point. Each one's target is the model's joint (scaled) plus a residual: from the
-    # rig's point on its fixed frames, else on average, else from the run next to it
-    runs = []
-    begin = 0
-    for i in range(1, len(frames) + 1):
-        if i == len(frames) or on_ball[i] != on_ball[begin]:
-            runs.append((begin, i))
-            begin = i
-    targets = [None] * len(runs)
-    for r, (a, b) in enumerate(runs):
-        anchors = [i for i in range(a, b) if fixed[frames[i]]]
-        if anchors:
-            known = np.array([predicted(i) - model[on_ball[a]][i] for i in anchors])
-            residual = np.empty((b - a, 3))
-            for axis in range(3):
-                residual[:, axis] = np.interp(np.arange(a, b), anchors, known[:, axis])
-            targets[r] = model[on_ball[a]][a:b] + residual
-    if all(t is None for t in targets):
-        # No fixed frame: the longest run goes where the rig's point is on average, at the model joint's height above
-        # its rest (scaled) above the rig's own rest height
-        r = max(range(len(runs)), key=lambda k: runs[k][1] - runs[k][0])
-        a, b = runs[r]
-        key = "toe" if on_ball[a] else "heel"
-        residual = np.mean([predicted(i) - model[on_ball[a]][i] for i in range(a, b)], axis=0)
-        target = model[on_ball[a]][a:b] + residual
-        rest = leg.ball_rest if on_ball[a] else leg.ankle_rest
-        target[:, 2] = rest[2] + _heights(model_feet, key)[frames[a:b]] * scale
-        targets[r] = target
-    # The other runs follow from their neighbour: their point where it is when the neighbour's is on its target
-    for _round in range(len(runs)):
-        for r, (a, b) in enumerate(runs):
-            if targets[r] is not None:
-                continue
-            if r > 0 and targets[r - 1] is not None:
-                held_on_ball, i = on_ball[a - 1], a
-                edge = targets[r - 1][-1] + model[held_on_ball][i] - model[held_on_ball][a - 1]
-            elif r + 1 < len(runs) and targets[r + 1] is not None:
-                held_on_ball, i = on_ball[b], b - 1
-                edge = targets[r + 1][0] + model[held_on_ball][i] - model[held_on_ball][b]
-            else:
-                continue
-            if held_on_ball == on_ball[i]:
-                point = edge
-            elif held_on_ball:
-                point = edge - offset[i]   # the ball held: the ankle where the foot puts it
-            else:
-                point = edge + offset[i]   # the ankle held: the ball where the foot puts it
-            targets[r] = model[on_ball[a]][a:b] + (point - model[on_ball[a]][i])
+    on_ball = np.array([use_ball and not heel[f] and toe is not None and bool(toe[f]) for f in frames], dtype=bool)
+    ankle = points["ankle"][frames]
+    heel_model = scale * np.asarray(model_feet["heel"], dtype=np.float64)[frames]
+    if use_ball:
+        offset = quat.rotate(points["foot"][frames], np.broadcast_to(leg.ball, (count, 3)))
+        predicted = np.where(on_ball[:, None], points["ball"][frames], ankle)
+        rest = np.where(on_ball, leg.ball_rest[2], leg.ankle_rest[2])
+        model = np.where(on_ball[:, None], scale * np.asarray(model_feet["toe"], dtype=np.float64)[frames],
+                         heel_model)
+        model_height = np.where(on_ball, _heights(model_feet, "toe")[frames], _heights(model_feet, "heel")[frames])
+    else:
+        offset = np.zeros((count, 3))
+        predicted = ankle
+        rest = np.full(count, float(leg.ankle_rest[2]))
+        model = heel_model
+        model_height = _heights(model_feet, "heel")[frames]
+    # Where the planted point changes, the ball of the foot stays: the heel lifting, the ball where the foot put it on
+    # the frame before; the heel coming down, the ankle where the foot puts it then
+    jump = np.zeros((count, 2))
+    for i in range(1, count):
+        if on_ball[i] and not on_ball[i - 1]:
+            jump[i] = offset[i - 1, :2]
+        elif on_ball[i - 1] and not on_ball[i]:
+            jump[i] = -offset[i, :2]
+    chain = np.cumsum(jump, axis=0)
+    # Each frame's planted point is (place + chain, rest + height): place and height are the same on every frame but
+    # between fixed frames, where they go from one fixed frame's to the next's as the model's planted joint travels
+    place = predicted[:, :2] - chain
+    height = predicted[:, 2] - rest
+    anchors = np.flatnonzero(np.asarray(fixed, dtype=bool)[frames])
+    if len(anchors):
+        steps = np.linalg.norm(np.diff(model[:, :2], axis=0), axis=-1)
+        steps[on_ball[1:] != on_ball[:-1]] = 0.0   # another joint planted: not a slide
+        travel = np.concatenate(([0.0], np.cumsum(steps + SLIDE_STEP * scale)))
+        place = np.stack([np.interp(travel, travel[anchors], place[anchors, axis]) for axis in range(2)], axis=-1)
+        height = np.interp(travel, travel[anchors], height[anchors])
+    else:
+        place = np.broadcast_to(place.mean(axis=0), (count, 2))
+        height = np.full(count, float(np.mean(model_height)) * scale)
+    planted = np.concatenate((place + chain, (rest + height)[:, None]), axis=-1)
     # The ankle's target on each frame
-    result = np.empty((len(frames), 3))
-    for r, (a, b) in enumerate(runs):
-        for i in range(a, b):
-            result[i] = targets[r][i - a] - offset[i] if on_ball[i] else targets[r][i - a]
-    return result
+    return planted - offset * on_ball[:, None]
 
 
 def _floor(leg, points, model_feet, scale):

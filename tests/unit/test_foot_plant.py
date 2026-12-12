@@ -67,6 +67,16 @@ def walk(count=60, speed=1.6):
     return rotations, hips
 
 
+def standing(count):
+    """The model standing still: hips at 1 m, legs straight down, feet flat. Returns (rotations, hips positions)."""
+    identity = np.tile((1.0, 0.0, 0.0, 0.0), (count, 1))
+    rotations = {"Hips": identity}
+    for prefix in ("Left", "Right"):
+        for part in ("Leg", "Shin", "Foot"):
+            rotations[f"{prefix}{part}"] = identity.copy()
+    return rotations, np.tile((0.0, 0.0, 1.0), (count, 1))
+
+
 def no_heights(count):
     """The model's feet planted at their rest height, wherever the rig's go"""
     return {side: {"heel": np.zeros((count, 3)), "toe": np.zeros((count, 3)), "heel_rest": 0.0, "toe_rest": 0.0}
@@ -282,9 +292,8 @@ class TestPlant(unittest.TestCase):
         for frame in range(21, 25):
             np.testing.assert_allclose(points["ball"][frame], points["ball"][20], atol=1e-6)
 
-    def test_follows_model_slide(self):
-        """A model foot sliding slowly during its contact (towards a key pose): the rig's slides the same, scaled,
-        rather than pinned"""
+    def test_still_while_model_slides(self):
+        """A model foot sliding during its contact (Kimodo's feet skate): the rig's doesn't move"""
         heights = no_heights(self.count)
         slide = np.zeros((self.count, 3))
         slide[:, 0] = np.arange(self.count) * 0.002  # 2 mm per frame sideways
@@ -292,12 +301,65 @@ class TestPlant(unittest.TestCase):
             heights[side]["heel"] = slide.copy()
         result = self.plant(heights=heights)
         rotations, hips = applied(self.rotations, self.hips, result, self.rig.scale)
-        ankle = self.rig.predict(rotations, hips)["L"]["ankle"]
-        heel = fp.clean_contacts(self.contacts["L"][0])
-        for frame in range(1, self.count):
-            if heel[frame] and heel[frame - 1]:
-                np.testing.assert_allclose(ankle[frame] - ankle[frame - 1], (0.002 * self.rig.scale, 0.0, 0.0),
-                                           atol=1e-6)
+        self.assertLess(max(self.slides(rotations, hips, side) for side in "LR"), 1e-6)
+
+    def test_toes_between_key_poses(self):
+        """Heel, toes, heel in one contact, a key pose in each with the foot flat where it is at rest (Storm crouching,
+        Kimodo): the ball of the foot never moves, the ankle doesn't while the heel is down, the model's feet skating"""
+        count = self.count
+        rotations, hips = standing(count)
+        pitch = np.zeros(count)
+        bump = 0.4 * np.sin(np.pi * np.arange(10) / 10)
+        pitch[20:30] = pitch[30:40] = bump   # the heel lifts twice, the foot flat on frame 30
+        rotations["LeftFoot"] = turn_x(pitch)
+        heel = np.ones(count, dtype=bool)
+        heel[20:40] = False
+        everywhere = np.ones(count, dtype=bool)
+        contacts = {"L": (heel, everywhere), "R": (everywhere, everywhere)}
+        heights = no_heights(count)
+        for side in "LR":
+            for key in ("heel", "toe"):
+                heights[side][key][:, 0] = np.arange(count) * 0.002   # the model's feet skate
+        fixed = np.zeros(count, dtype=bool)
+        fixed[[0, 30, count - 1]] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, heights)
+        self.assertLess(result.missed, 1e-9)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        before = self.rig.predict(rotations, hips)["L"]
+        after = self.rig.predict(new, lowered)["L"]
+        np.testing.assert_allclose(after["ball"], np.broadcast_to(before["ball"][0], (count, 3)), atol=1e-6)
+        for frames in (slice(0, 20), slice(40, count)):
+            np.testing.assert_allclose(after["ankle"][frames], np.broadcast_to(before["ankle"][0], (20, 3)),
+                                       atol=1e-6)
+        # The heel lifted while only the toes are down
+        self.assertGreater(after["ankle"][25, 2], self.rig.legs[0].ankle_rest[2] + 0.02)
+
+    def test_slides_to_key_poses(self):
+        """A key pose with the foot elsewhere at the end of a contact (Kimodo shuffles towards it): the rig's foot goes
+        from the first key pose's place to the second's while the model's foot moves, and is still before and after,
+        though the model's hips move all along"""
+        count = self.count
+        rotations, hips = standing(count)
+        hips[:, 0] = np.linspace(0.0, 0.1, count)   # the rig's feet, left as they are, would glide
+        shuffle = np.clip((np.arange(count) - 20) / 10.0, 0.0, 1.0) * 0.1
+        heights = no_heights(count)
+        for side in "LR":
+            heights[side]["heel"][:, 0] = shuffle
+        contacts = {side: (np.ones(count, dtype=bool), None) for side in "LR"}
+        fixed = np.zeros(count, dtype=bool)
+        fixed[[0, count - 1]] = True
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, heights)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        before = self.rig.predict(rotations, hips)["L"]["ankle"]
+        after = self.rig.predict(new, lowered)["L"]["ankle"]
+        np.testing.assert_allclose(after[[0, -1]], before[[0, -1]], atol=1e-9)
+        # On the ground (next to a key pose the straight leg can't reach its target by a millimetre in height: the
+        # hips can't go down there)
+        steps = np.linalg.norm(np.diff(after[:, :2], axis=0), axis=-1)
+        self.assertLess(steps[:19].max(), 2e-4)
+        self.assertLess(steps[30:].max(), 2e-4)
+        # During the shuffle, as fast as the model's foot (scaled), a little more for the slide it can't do still
+        self.assertLess(steps[19:30].max(), 0.01 * self.rig.scale * 1.1)
 
     def test_not_straightened(self):
         """A leg isn't made straighter than STRAIGHTEST (or the model's, if straighter): the hips go down instead"""

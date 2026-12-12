@@ -212,11 +212,11 @@ def rig_keys(rig):
 
 def feet_on_contacts(rig, task, frames=None):
     """How the rig's feet stay on the ground during the contacts the last generation planted (task.planted):
-    {"slide": the largest slide the rig adds to the model's: the step of an ankle while its heel is down, or of a ball
-    of the foot while only its toes are, less the model's joint's step scaled to the rig (cm per frame; the model's
-    own foot slides a little, or more where it shuffles towards a key pose), "step": the largest step itself, "sink":
-    how far an ankle or a ball of the foot went below its rest height at most (cm), "steps": contact steps measured}.
-    frames: the frames to look at (default: those written)."""
+    {"slide": the largest step of a planted point (cm per frame): of an ankle while its heel is down, of a ball of the
+    foot while only its toes are and where the heel lifts or comes down (the foot turns around it), "drift": how far
+    a planted point went from where it was planted at most (cm; it slides only towards a key pose where the foot is
+    elsewhere), "sink": how far an ankle or a ball of the foot went below its rest height at most (cm), "steps":
+    contact steps measured}. frames: the frames to look at (default: those written)."""
     profile = rig.data.interpose_profile.to_core()
     planted = task.planted[-1]
     scene = bpy.context.scene
@@ -239,28 +239,31 @@ def feet_on_contacts(rig, task, frames=None):
         for k, name in bones.items():
             where[k].append(to_model @ rig.matrix_world @ rig.pose.bones[name].head)
     scene.frame_set(original)
-    slide = sink = largest_step = 0.0
+    slide = sink = drift = 0.0
     steps = 0
     for (side, key), points in where.items():
         sink = max(sink, max(rest[(side, key)] - (rig.interpose.model_armature.matrix_world @ p).z
                              for p in points) * 100)
-        model = planted.model_feet.get(side, {}).get(key, {})
-        contacts = planted.contacts.get(side, {})
-        heel, toe = contacts.get("heel", {}), contacts.get("toe", {})
+    for side in ("L", "R"):
+        # The point planted on each frame in contact: "heel" (the ankle) or "toe" (the ball of the foot)
+        kinds = {frame: kind for frame, (kind, _where) in planted.points.get(side, {}).items()}
+        ankle, ball = where.get((side, "heel")), where.get((side, "toe"))
+        if ankle is None:
+            continue
+        since = None
         for i in range(1, len(frames)):
             a, b = frames[i - 1], frames[i]
-            if key == "heel":
-                down = heel.get(a) and heel.get(b)
-            else:
-                down = toe.get(a) and toe.get(b) and not heel.get(a) and not heel.get(b)
-            if down:
-                steps += 1
-                step = points[i] - points[i - 1]
-                largest_step = max(largest_step, step.length * 100)
-                if a in model and b in model:
-                    step = step - (Vector(model[b]) - Vector(model[a]))
-                slide = max(slide, step.length * 100)
-    return {"slide": slide, "step": largest_step, "sink": sink, "steps": steps}
+            if a not in kinds or b not in kinds:
+                since = None
+                continue
+            # The ankle between two frames with the heel down, else the ball of the foot
+            points = ankle if (kinds[a] == kinds[b] == "heel" or ball is None) else ball
+            steps += 1
+            slide = max(slide, (points[i] - points[i - 1]).length * 100)
+            if since is None or since[0] is not points:
+                since = (points, i - 1)
+            drift = max(drift, (points[i] - since[0][since[1]]).length * 100)
+    return {"slide": slide, "drift": drift, "sink": sink, "steps": steps}
 
 
 def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, require_contacts=True):
@@ -273,14 +276,15 @@ def check_feet(checks, rig, task, label, slide=1.0, sink=1.0, frames=None, requi
     if planted is None or not planted.planted:
         return None
     feet = feet_on_contacts(rig, task, frames)
-    print(f"FINDING {label}: during {feet['steps']} contact steps the feet slide {feet['slide']:.3f} cm per frame at "
-          f"most more than the model's (they move {feet['step']:.3f} at most), {feet['sink']:.2f} cm below their rest "
-          f"height at most; prediction {planted.prediction * 100:.2f} cm from the rig")
+    print(f"FINDING {label}: during {feet['steps']} contact steps the planted points move {feet['slide']:.3f} cm "
+          f"per frame at most, {feet['drift']:.2f} cm from where they were planted at most, {feet['sink']:.2f} cm below "
+          f"their rest height at most; prediction {planted.prediction * 100:.2f} cm from the rig")
     if not feet["steps"] and not require_contacts:
         print(f"FINDING {label}: the model gives no foot contact in this motion")
         return feet
     checks.check(feet["steps"] > 0, f"{label}: the feet have contacts")
-    checks.below(feet["slide"], slide, f"{label}: the feet stay planted, slide added to the model's (cm per frame)")
+    checks.below(feet["slide"], slide, f"{label}: the feet stay planted, the heel lifting or coming down too "
+                 f"(cm per frame)")
     checks.below(feet["sink"], sink, f"{label}: the feet don't go through the ground (cm)")
     # Drawn in the viewport: on each contact frame, the bright ring under the planted heel or ball of the foot
     from interpose import contact_draw, path_track
