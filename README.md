@@ -4,7 +4,7 @@
 
 Interpose is a Blender extension for animators. You keep your rig, its controls and your key poses; a motion model (NVIDIA's ARDY or Kimodo for now, others can be added) generates the in-betweens from a text prompt, and you edit the result like any other animation. Rigify, Auto-Rig Pro and CloudRig rigs, and skeletons such as Mixamo characters, work without any setup; other rigs are set up once.
 
-> **Status:** 0.2.0. Tested on Windows 11 with an NVIDIA RTX 3090. Feedback and bug reports are welcome on the [issues page](https://github.com/Maxiriton/interpose/issues).
+> **Status:** 0.3.0. Tested on Windows 11 with an NVIDIA RTX 3090. Feedback and bug reports are welcome on the [issues page](https://github.com/Maxiriton/interpose/issues).
 
 **1. Pose the character on a few frames**, with the rig's own controls.
 
