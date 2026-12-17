@@ -129,14 +129,15 @@ def model_skeleton(model):
 
 class Planted:
     """What plant_motion did: planted (bool), why not, the contacts planted per side, the hips lowered at most (m),
-    the largest correction of an ankle (m), how far the prediction was from the rig on the frames read (m), the
-    contacts used: {side: {"heel", "toe": {frame: bool}}}, and where the model's foot and toe joints are, scaled to
-    the rig (model armature space): {side: {"heel", "toe": {frame: (x, y, z)}}} (the slide the rig adds to the
-    model's is the difference of their steps), and where the rig's feet are planted: {side: {frame: ("heel" or "toe",
-    (x, y, z))}} (ground frame, the frames in contact)"""
+    the heels lifted at most for the legs to reach (radians), the largest correction of an ankle (m), how far the
+    prediction was from the rig on the frames read (m), the contacts used: {side: {"heel", "toe": {frame: bool}}},
+    and where the model's foot and toe joints are, scaled to the rig (model armature space): {side: {"heel", "toe":
+    {frame: (x, y, z)}}} (the slide the rig adds to the model's is the difference of their steps), and where the
+    rig's feet are planted: {side: {frame: ("heel" or "toe", (x, y, z))}} (ground frame, the frames in contact; "toe"
+    where the heel was lifted for the leg to reach)"""
 
     def __init__(self, why="", stances=None, hips_drop=0.0, largest=0.0, prediction=0.0, contacts=None,
-                 model_feet=None, points=None):
+                 model_feet=None, points=None, heel_lift=0.0):
         self.planted = not why
         self.contacts = contacts or {}
         self.model_feet = model_feet or {}
@@ -144,6 +145,7 @@ class Planted:
         self.why = why
         self.stances = stances or {}
         self.hips_drop = hips_drop
+        self.heel_lift = heel_lift
         self.largest = largest
         self.prediction = prediction
 
@@ -151,8 +153,11 @@ class Planted:
     def note(self):
         if not self.planted:
             return f"Feet not planted: {self.why}"
+        lifted = ""
+        if self.heel_lift > np.radians(1.0):
+            lifted = f", heels lifted {np.degrees(self.heel_lift):.0f}° at most"
         lowered = f", hips lowered {self.hips_drop * 100:.1f} cm at most" if self.hips_drop > 0.001 else ""
-        return (f"Feet planted ({sum(self.stances.values())} contacts){lowered}; the ankles moved "
+        return (f"Feet planted ({sum(self.stances.values())} contacts){lifted}{lowered}; the ankles moved "
                 f"{self.largest * 100:.1f} cm at most")
 
 
@@ -253,7 +258,7 @@ def plant_motion(motion, rig, model, rig_profile, backend, translation_scale, wr
     corrected = dict(rotations)
     corrected.update(result.rotations)
     lowered = hips_positions - np.outer(result.root_drop, (0.0, 0.0, 1.0))
-    planted_points = foot_plant.planted_points(legs, corrected, lowered, contacts)
+    planted_points = foot_plant.planted_points(legs, corrected, lowered, contacts, result.lifted)
     points = {side: {frames[i]: (kind, tuple(float(v) for v in where))
                      for i, entry in enumerate(values) if entry is not None for kind, where in (entry,)}
               for side, values in planted_points.items()}
@@ -261,7 +266,7 @@ def plant_motion(motion, rig, model, rig_profile, backend, translation_scale, wr
                      for key, where in values.items() if key in ("heel", "toe") and where is not None}
               for side, values in feet.items()}
     return Planted(stances=result.stances, hips_drop=result.hips_drop, largest=result.largest, prediction=worst,
-                   contacts=used, model_feet=scaled, points=points)
+                   contacts=used, model_feet=scaled, points=points, heel_lift=result.heel_lift)
 
 
 ### Recorded for the viewport

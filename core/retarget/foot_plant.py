@@ -12,7 +12,11 @@ the motion alone (`RigLegs.predict`), without evaluating the rig. `plant` then c
   where the model's foot moves between them;
 - the ankle, the ball of the foot and the toes' tip never go lower than at rest (unless the model's go lower than
   theirs);
-- where a leg can't reach its foot, the hips are lowered (height only, smoothly: the path on the ground is kept);
+- where a leg can't reach its foot as the hips go ahead of it (a foot held where a key pose put it while the model's
+  slid forward), the heel lifts first, the foot turning around the ball of the foot, which stays where it is, as a
+  foot pushing off does (up to HEEL_LIFT);
+- where a leg still can't reach its foot, or the hips are higher above the ground than the leg reaches, the hips are
+  lowered (height only, smoothly: the path on the ground is kept);
 - during a contact the foot only turns around what is on the ground: its heading is held, it stays flat while the
   heel and the toes are down; while only one of them is, it pitches around it as the model's does (the heel
   lifting), never against the contact; it never rolls on its side. The toes lie flat while they are down;
@@ -42,6 +46,10 @@ CONTACT_HEIGHT = 0.05
 RAMP_TIME = 0.15
 # The hips are lowered smoothly over this time on each side of where a leg can't reach (s)
 HIPS_TIME = 0.25
+# Where a leg can't reach its planted foot as the hips go ahead of it, the heel lifts before the hips go down: its sole
+# up to this much from the ground (radians; from the foot's pitch at rest). A walk's foot pushing off is about as
+# steep as its toes leave the ground
+HEEL_LIFT = np.radians(55.0)
 # The IK leaves the leg this much short of fully straight (fraction of its length): a straight leg has no bend plane
 REACH = 0.999
 # ... and never straightens it further than this, unless the model's leg is straighter: the hips go down instead. A
@@ -217,20 +225,22 @@ def cleaned(heel, toe):
     return heel, toe, down
 
 
-def planted_points(rig_legs, rotations, hips_positions, contacts):
+def planted_points(rig_legs, rotations, hips_positions, contacts, lifted=None):
     """Where each foot is planted, frame by frame: {side: [None, or ("heel", ankle (3,)) while the heel is down, or
     ("toe", ball of the foot (3,)) while only the toes are]}, for the model poses given (corrected by plant: the
-    rig's planted points)"""
+    rig's planted points). lifted: {side: (T bools)} the frames plant lifted the heel on (PlantResult.lifted): the
+    ball of the foot is planted there."""
     points = rig_legs.predict(rotations, hips_positions)
     result = {}
     for leg in rig_legs.legs:
         heel, toe, down = cleaned(*contacts[leg.side])
+        up = (lifted or {}).get(leg.side)
         where = points[leg.side]
         frames = []
         for i in range(len(down)):
             if not down[i]:
                 frames.append(None)
-            elif heel[i] or where["ball"] is None:
+            elif (heel[i] and (up is None or not up[i])) or where["ball"] is None:
                 frames.append(("heel", where["ankle"][i]))
             else:
                 frames.append(("toe", where["ball"][i]))
@@ -267,13 +277,16 @@ class PlantResult:
     """thigh / shin rotations from rest {joint: (T, 4)} for the legs' joints (and the feet's and toes' joints, when a
     foot or its toes were turned), root height change (T) (model's size),
     and what was done: stances (contacts planted) per side, the hips lowered at most (m, rig's size), the ankles'
-    largest correction (m), the IK's misses (m: a target out of reach even with the hips lowered)"""
+    largest correction (m), the IK's misses (m: a target out of reach even with the hips lowered), the frames whose
+    heel was lifted for the leg to reach {side: (T bools)} and the most it was (radians)"""
     rotations: dict
     root_drop: np.ndarray
     stances: dict
     hips_drop: float
     largest: float
     missed: float
+    lifted: dict = field(default_factory=dict)
+    heel_lift: float = 0.0
 
 
 def _smooth_weight(x):
@@ -369,7 +382,9 @@ def _stance_turns(leg, points, heel, toe, fixed, start, end, model_feet, scale, 
     only_heel = heel_down & ~toe_down
     flat = ~on_ball & ~only_heel
     rest = np.asarray(leg.foot.rig_rest, dtype=np.float64)
-    forward_rest = quat.rotate(rest, np.array((0.0, 1.0, 0.0)))
+    # The foot's forward at rest: towards the ball of the foot (an SMPL foot bone points up), else along the bone
+    forward_rest = quat.rotate(rest, np.asarray(leg.ball if leg.ball is not None else (0.0, 1.0, 0.0),
+                                                dtype=np.float64))
     up = np.broadcast_to((0.0, 0.0, 1.0), (count, 3))
     # Each frame's turn from rest: a heading (around Z) after a tilt that keeps the rest heading
     turn = quat.multiply(points["foot"][frames], quat.conjugate(rest))
@@ -504,6 +519,64 @@ def _reach(points, length, fixed, fixed_fade):
     return np.minimum(allowed, REACH) * length
 
 
+def _heel_lift(leg, points, heel, toe, fixed, start, end, model_feet, targets, reach):
+    """The heel lifted where one stance's leg [start, end) can't reach its foot as the hips go ahead of it (a foot
+    held where a key pose put it while the model's slid forward): (turns (n, 4), world, turning the foot around the
+    ball of the foot, which stays where it is, as a foot pushing off does; the ankle's targets (n, 3) with them; the
+    frames lifted (n bools); the heel's lift from the foot's pitch at rest there (n, radians; 0 elsewhere)). targets:
+    the ankle's targets (n, 3), the foot turned as points has it (the leg's). reach: how far each frame's leg may
+    reach (T). Not on the fixed frames, nor while only the heel is down. As much as the leg needs to reach the ankle,
+    the hips no higher above it than the leg reaches (higher, they go down: a foot put on the ground under a model's
+    floating one doesn't stand on its toes), up to HEEL_LIFT from the foot's pitch at rest, eased in as the hips go
+    from above the middle of the foot to above the ball of the foot (a foot under the hips or in front of them keeps
+    its heel down)."""
+    frames = np.arange(start, end)
+    count = len(frames)
+    turns = np.tile((1.0, 0.0, 0.0, 0.0), (count, 1))
+    none = np.zeros(count, dtype=bool)
+    if leg.ball is None:
+        return turns, targets, none, np.zeros(count)
+    heel_down = np.asarray(heel, dtype=bool)[frames]
+    has_toe = toe is not None and model_feet.get("toe") is not None
+    toe_down = np.asarray(toe, dtype=bool)[frames] if has_toe else heel_down
+    # The ball of the foot from the ankle, and the foot's heading on the ground
+    ball = quat.rotate(points["foot"][frames], np.broadcast_to(leg.ball, (count, 3)))
+    along = np.linalg.norm(ball[:, :2], axis=-1)
+    forward = ball[:, :2] / np.where(along > 1e-9, along, 1.0)[:, None]
+    length = reach[frames]
+    hip = np.array(points["hip"][frames], dtype=np.float64)
+    hip[:, 2] -= np.maximum(hip[:, 2] - targets[:, 2] - length, 0.0)
+    ahead = np.sum((hip[:, :2] - targets[:, :2]) * forward, axis=-1)
+    todo = ((np.linalg.norm(hip - targets, axis=-1) > length + 1e-9) & (ahead > 0.0) & (along > 1e-6)
+            & ~(heel_down & ~toe_down) & ~np.asarray(fixed, dtype=bool)[frames])
+    if not todo.any():
+        return turns, targets, none, np.zeros(count)
+    # The ankle turns around the ball of the foot, about the foot's crosswise axis on the ground: by -angle, the heel
+    # goes up. The smallest angle taking it within `length` of the hip, in closed form: u the ankle and w the hip
+    # from the ball of the foot, w . turned(u) = p cos(angle) + q sin(angle) + c must reach m
+    planted = targets + ball
+    axis = np.concatenate((forward[:, 1:2], -forward[:, :1], np.zeros((count, 1))), axis=-1)
+    u = targets - planted
+    w = hip - planted
+    c = np.sum(axis * u, axis=-1) * np.sum(axis * w, axis=-1)
+    p = np.sum(w * u, axis=-1) - c
+    q = -np.sum(w * np.cross(axis, u), axis=-1)
+    m = 0.5 * (np.sum(w * w, axis=-1) + np.sum(u * u, axis=-1) - length * length)
+    rho = np.hypot(p, q)
+    # (Out of reach at any angle: the angle getting closest)
+    needed = np.arctan2(q, p) - np.arccos(np.clip((m - c) / np.where(rho > 1e-12, rho, 1.0), -1.0, 1.0))
+    # How much the heel is lifted already: the ball of the foot lower under the ankle than at rest
+    rest = np.asarray(leg.ball_rest, dtype=np.float64) - np.asarray(leg.ankle_rest, dtype=np.float64)
+    lifted = np.arctan2(rest[2], np.linalg.norm(rest[:2])) - np.arctan2(ball[:, 2], along)
+    room = np.maximum(HEEL_LIFT - lifted, 0.0) * _smooth_weight(2.0 * ahead / np.where(along > 1e-6, along, 1.0)
+                                                                - 1.0)
+    angles = np.where(todo, np.clip(needed, 0.0, room), 0.0)
+    turns = axis_angle(axis, -angles)
+    up = angles > 0.0
+    return (turns, np.where(up[:, None], planted + quat.rotate(turns, u), targets), up,
+            np.where(up, lifted + angles, 0.0))
+
+
 def _two_bone(thigh_vector, shin_vector, hip, target, bend_hint, reach):
     """Two-bone IK, one frame: the rotations (thigh's, shin's) taking the thigh and shin vectors so the chain from hip
     ends on target, the knee kept in its plane. bend_hint: the bend axis when the leg is straight. reach: the farthest
@@ -572,24 +645,35 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
             turned.add(joint)
     if turned:
         points = rig_legs.predict(rotations, hips_positions)
+    # How far each leg may reach, the hips where the model has them
+    reaches = {leg.side: _reach(points[leg.side], np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle), fixed,
+                                fixed_fade) for leg in rig_legs.legs}
 
-    targets = {}
-    floors = {}
-    moved = {}
+    # The ankles' targets: the feet held during the contacts, their heels lifting where the legs can't reach as the
+    # hips go ahead of them
+    corrections = {}
     stances = {}
+    lifted = {}
+    heel_lift = 0.0
+    lifts = False
     for leg in rig_legs.legs:
         heel, toe, down = cleaned(*contacts[leg.side])
         leg_points = points[leg.side]
         ankle = leg_points["ankle"]
-        floor = floors[leg.side] = _floor(leg, leg_points, model_feet[leg.side], scale)
+        floor = _floor(leg, leg_points, model_feet[leg.side], scale)
         correction = np.zeros((count, 3))
+        lift = np.tile(identity, (count, 1))
+        up = np.zeros(count, dtype=bool)
+        pitch = np.zeros(count)
         runs = _runs(down)
         stances[leg.side] = len(runs)
         for start, end in runs:
             ankle_target = _stance_targets(leg, leg_points, heel, toe, fixed, start, end, model_feet[leg.side],
                                            scale, ramp, floor)
+            lift[start:end], ankle_target, up[start:end], pitch[start:end] = _heel_lift(
+                leg, leg_points, heel, toe, fixed, start, end, model_feet[leg.side], ankle_target, reaches[leg.side])
             correction[start:end] = ankle_target - ankle[start:end]
-            # Faded out around the stance, from its ends' corrections
+            # Faded out around the stance, from its ends' corrections and lifts
             for edge, direction in ((start, -1), (end - 1, 1)):
                 for k in range(1, int(np.ceil(ramp)) + 1):
                     frame = edge + direction * k
@@ -597,6 +681,26 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
                         break
                     w = _smooth_weight(1.0 - k / (ramp + 1.0)) * fixed_fade[frame]
                     correction[frame] += w * correction[edge]
+                    lift[frame] = quat.multiply(quat.slerp(identity, lift[edge], w), lift[frame])
+        lift[fixed] = identity
+        corrections[leg.side] = correction
+        lifted[leg.side] = up
+        heel_lift = max(heel_lift, float(np.max(pitch, initial=0.0)))
+        # The foot turned around the ball of the foot; the toes keep their orientation (flat on the ground)
+        if np.max(1.0 - np.abs(lift[:, 0]), initial=0.0) >= 1e-12:
+            rotations[leg.foot.joint] = quat.multiply(lift, np.asarray(rotations[leg.foot.joint], dtype=np.float64))
+            turned.add(leg.foot.joint)
+            lifts = True
+    if lifts:
+        points = rig_legs.predict(rotations, hips_positions)
+
+    targets = {}
+    floors = {}
+    moved = {}
+    for leg in rig_legs.legs:
+        ankle = points[leg.side]["ankle"]
+        floor = floors[leg.side] = _floor(leg, points[leg.side], model_feet[leg.side], scale)
+        correction = corrections[leg.side]
         target = ankle + correction
         target[fixed] = ankle[fixed]
         # Never through the ground
@@ -607,11 +711,9 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
 
     # The hips lowered where a leg can't reach its target, smoothly; never on a fixed frame
     needed = np.zeros(count)
-    reaches = {}
     for leg in rig_legs.legs:
         hip = points[leg.side]["hip"]
-        reach = reaches[leg.side] = _reach(points[leg.side], np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle),
-                                           fixed, fixed_fade)
+        reach = reaches[leg.side]
         offset = targets[leg.side] - hip
         flat = np.linalg.norm(offset[:, :2], axis=-1)
         vertical = np.sqrt(np.maximum(reach * reach - flat * flat, 0.0))
@@ -660,4 +762,5 @@ def plant(rig_legs, rotations, hips_positions, fps, contacts, fixed, model_feet,
         result[leg.shin.joint] = quat.make_continuous(shin_rotations)
     for joint in turned:
         result[joint] = quat.make_continuous(rotations[joint])
-    return PlantResult(result, lowered / scale, stances, float(np.max(lowered, initial=0.0)), largest, missed)
+    return PlantResult(result, lowered / scale, stances, float(np.max(lowered, initial=0.0)), largest, missed,
+                       lifted, heel_lift)

@@ -210,15 +210,19 @@ def rig_keys(rig):
     return keys
 
 
-def _foot_bank(rig, bone_name):
+def _foot_bank(rig, bone_name, toes_name=None):
     """How far a foot's read bone is rolled on its side from its rest (deg): its crosswise axis on the ground at rest
-    (across its heading), tilted out of level"""
+    (across its heading: towards the toes' head, an SMPL foot bone pointing up; else along the bone), tilted out of
+    level"""
     from mathutils import Vector
     import math
     rotation = rig.matrix_world.to_3x3().normalized()
     rest = rotation @ rig.data.bones[bone_name].matrix_local.to_3x3()
     turn = (rotation @ rig.pose.bones[bone_name].matrix.to_3x3()) @ rest.inverted()
     forward = rest @ Vector((0.0, 1.0, 0.0))
+    if toes_name is not None:
+        bones = rig.data.bones
+        forward = rotation @ (bones[toes_name].head_local - bones[bone_name].head_local)
     crosswise = Vector((forward.x, forward.y, 0.0)).cross(Vector((0.0, 0.0, 1.0))).normalized()
     return math.degrees(math.asin(max(-1.0, min(1.0, (turn @ crosswise).z))))
 
@@ -256,7 +260,7 @@ def feet_on_contacts(rig, task, frames=None):
         for k, name in bones.items():
             where[k].append(to_model @ rig.matrix_world @ rig.pose.bones[name].head)
         for side in banks:
-            banks[side].append(_foot_bank(rig, bones[(side, "heel")]))
+            banks[side].append(_foot_bank(rig, bones[(side, "heel")], bones.get((side, "toe"))))
     scene.frame_set(original)
     slide = sink = drift = roll = hover = 0.0
     steps = 0

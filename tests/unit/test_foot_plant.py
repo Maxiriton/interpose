@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -21,13 +22,19 @@ def pointing(direction):
     return tuple(fp.rotation_between((0.0, 1.0, 0.0), direction))
 
 
-def rig_legs(thigh=0.42, shin=0.40, ankle_height=0.08, scale=0.8, toes=True):
+def rig_legs(thigh=0.42, shin=0.40, ankle_height=0.08, scale=0.8, toes=True, foot_up=False):
     """Rig legs: hips' read bone at 0.9 m, thighs 10 cm to each side, legs straight down, feet forward (-Y). The
-    model's hips are at 1.0 m (scale: rig size / model size)."""
+    model's hips are at 1.0 m (scale: rig size / model size). foot_up: the feet's bones point up (an SMPL skeleton's),
+    the feet the same."""
     legs = []
     for side, x in (("L", 0.1), ("R", -0.1)):
         down = pointing(DOWN)
         forward = pointing((0.0, -1.0, -0.3))
+        ball = (0.0, 0.13, 0.0)
+        if foot_up:
+            ball = tuple(quat.rotate(quat.conjugate(np.asarray(pointing((0.0, 0.0, 1.0)))),
+                                     quat.rotate(np.asarray(forward), ball)))
+            forward = pointing((0.0, 0.0, 1.0))
         prefix = "Left" if side == "L" else "Right"
         hip_z = ankle_height + shin + thigh
         legs.append(fp.Leg(
@@ -38,7 +45,7 @@ def rig_legs(thigh=0.42, shin=0.40, ankle_height=0.08, scale=0.8, toes=True):
             hip=(x, 0.0, hip_z - 0.9),
             knee=(0.0, thigh, 0.0),
             ankle=(0.0, shin, 0.0),
-            ball=(0.0, 0.13, 0.0) if toes else None,
+            ball=ball if toes else None,
             ankle_rest=(x, 0.0, ankle_height),
             ball_rest=(x, -0.13 / np.sqrt(1.09), ankle_height - 0.039 / np.sqrt(1.09)) if toes else None,
             heel=f"{prefix}Foot", toe=f"{prefix}ToeBase" if toes else None))
@@ -75,9 +82,10 @@ def bump(count, start, end, amount):
 
 
 def foot_frame(leg, orientations):
-    """A foot's (forward on the ground, crosswise axis) (T, 3) for its orientations: they turn from the rest ones"""
+    """A foot's (forward on the ground, crosswise axis) (T, 3) for its orientations: they turn from the rest ones.
+    Forward: towards the ball of the foot"""
     turn = quat.multiply(orientations, quat.conjugate(np.asarray(leg.foot.rig_rest)))
-    forward = quat.rotate(np.asarray(leg.foot.rig_rest), (0.0, 1.0, 0.0)) * (1.0, 1.0, 0.0)
+    forward = (np.asarray(leg.ball_rest) - np.asarray(leg.ankle_rest)) * (1.0, 1.0, 0.0)
     lateral = np.cross(forward, (0.0, 0.0, 1.0))
     count = len(orientations)
     return (quat.rotate(turn, np.broadcast_to(fp._unit(forward), (count, 3))),
@@ -437,6 +445,12 @@ class TestPlant(unittest.TestCase):
         np.testing.assert_allclose(after["ball"], np.broadcast_to(leg.ball_rest, (count, 3)), atol=1e-6)
         np.testing.assert_allclose(after["ankle"], np.broadcast_to(leg.ankle_rest, (count, 3)), atol=1e-6)
 
+    def test_foot_bone_up(self):
+        """The feet's bones pointing up (an SMPL skeleton's): the foot's forward is towards the ball of the foot, the
+        foot still turns only around it or the heel, as the model's pitches, without rolling"""
+        self.rig = rig_legs(foot_up=True)
+        self.test_foot_not_rolled()
+
     def test_foot_not_rolled(self):
         """The model's foot rolling on its side one way then the other while its heel lifts (Kimodo, Storm), then
         while its toes lift: the rig's foot only turns around the ball of the foot, then around the heel, as much as
@@ -646,6 +660,96 @@ class TestPlant(unittest.TestCase):
             np.testing.assert_allclose(points[leg.side]["ball"][:, 2], leg.ball_rest[2], atol=1e-6)
         self.assertGreater(result.hips_drop, 0.019)
         self.assertLess(result.missed, 1e-6)
+
+    def walk_start(self, travel, count=40):
+        """The left foot down, heel and toes, through the whole motion, a key pose on frame 0 holding it where it
+        starts, while the model's hips go `travel` m (rig's size) forward or back, its foot sliding along under them
+        (Kimodo starting a walk: a foot it says is down drags forward); the knees bent a little, the right foot in
+        the air. Returns (rotations, hips, contacts, fixed)."""
+        self.rig = with_toes(self.rig)
+        rotations, hips = standing(count)
+        leg = self.rig.legs[0]
+        for prefix in ("Left", "Right"):
+            rotations[f"{prefix}Leg"] = turn_x(np.full(count, -0.3))
+            rotations[f"{prefix}Shin"] = turn_x(np.full(count, 0.3))
+            rotations[f"{prefix}ToeBase"] = turn_x(np.zeros(count))
+        hips[:, 2] -= (np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle)) * (1.0 - np.cos(0.3)) / self.rig.scale
+        hips[:, 1] -= np.linspace(0.0, travel, count) / self.rig.scale     # forward: -Y
+        everywhere = np.ones(count, dtype=bool)
+        nowhere = np.zeros(count, dtype=bool)
+        fixed = np.zeros(count, dtype=bool)
+        fixed[0] = True
+        return rotations, hips, {"L": (everywhere, everywhere), "R": (nowhere, nowhere)}, fixed
+
+    def test_heel_lifts(self):
+        """The hips going ahead of a planted foot until its leg can't reach it (Storm starting a walk with Kimodo: the
+        hips went down 10 cm): its heel lifts, the foot turning around the ball of the foot, which doesn't move, as
+        much as the leg needs and no more; the hips don't go down. The toes lie flat, the foot doesn't roll"""
+        rotations, hips, contacts, fixed = self.walk_start(0.3)
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(len(fixed)))
+        self.assertLess(result.hips_drop, 1e-9)
+        self.assertLess(result.missed, 1e-6)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        before = self.rig.predict(rotations, hips)["L"]
+        after = self.rig.predict(new, lowered)["L"]
+        leg = self.rig.legs[0]
+        count = len(fixed)
+        np.testing.assert_allclose(after["ball"], np.broadcast_to(before["ball"][0], (count, 3)), atol=1e-6)
+        up = result.lifted["L"]
+        first = int(np.argmax(up))
+        self.assertTrue(up[first:].all() and first > 10)
+        np.testing.assert_allclose(after["ankle"][:first], np.broadcast_to(before["ankle"][0], (first, 3)), atol=1e-9)
+        self.assertGreater(after["ankle"][-1, 2], leg.ankle_rest[2] + 0.02)
+        self.assertLess(np.max(np.linalg.norm(np.diff(after["ankle"], axis=0), axis=-1)), 0.01)
+        # As much as the leg needs: as straight as it may be
+        length = np.linalg.norm(leg.knee) + np.linalg.norm(leg.ankle)
+        extension = np.linalg.norm(after["ankle"] - after["hip"], axis=-1) / length
+        np.testing.assert_allclose(extension[up], fp.STRAIGHTEST, atol=1e-6)
+        self.assertGreater(result.heel_lift, 0.15)
+        self.assertLess(result.heel_lift, fp.HEEL_LIFT)
+        forward, lateral = foot_frame(leg, after["foot"])
+        np.testing.assert_allclose(lateral[:, 2], 0.0, atol=1e-9)
+        np.testing.assert_allclose(forward[:, 0], 0.0, atol=1e-9)
+        dots = np.abs(np.sum(after["toes"] * np.asarray(leg.toes.rig_rest), axis=-1))
+        np.testing.assert_allclose(dots, 1.0, atol=1e-9)
+        np.testing.assert_allclose(after["tip"][:, 2], leg.tip_rest[2], atol=1e-6)
+        # Drawn where the ball of the foot is, once the heel lifts
+        points = fp.planted_points(self.rig, new, lowered, contacts, result.lifted)["L"]
+        self.assertEqual([entry[0] for entry in points], ["heel"] * first + ["toe"] * (count - first))
+        # Without the heel lifting, the hips went down
+        with mock.patch.object(fp, "HEEL_LIFT", 0.0):
+            flat = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(count))
+        self.assertGreater(flat.hips_drop, 0.02)
+        self.assertFalse(flat.lifted["L"].any())
+
+    def test_heel_lift_limited(self):
+        """The hips going further ahead: the heel lifts up to HEEL_LIFT from the foot's rest pitch, then the hips go
+        down for the rest; the ball of the foot still doesn't move"""
+        rotations, hips, contacts, fixed = self.walk_start(0.55)
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(len(fixed)))
+        self.assertAlmostEqual(result.heel_lift, fp.HEEL_LIFT, places=9)
+        self.assertGreater(result.hips_drop, 0.02)
+        self.assertLess(result.missed, 1e-6)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        before = self.rig.predict(rotations, hips)["L"]
+        after = self.rig.predict(new, lowered)["L"]
+        np.testing.assert_allclose(after["ball"], np.broadcast_to(before["ball"][0], (len(fixed), 3)), atol=1e-6)
+
+    def test_heel_down_in_front(self):
+        """The hips going back from a planted foot until its leg can't reach it: the foot in front of them keeps its
+        heel down, the hips go down"""
+        rotations, hips, contacts, fixed = self.walk_start(-0.3)
+        result = fp.plant(self.rig, rotations, hips, FPS, contacts, fixed, no_heights(len(fixed)))
+        self.assertFalse(result.lifted["L"].any())
+        self.assertGreater(result.hips_drop, 0.02)
+        self.assertLess(result.missed, 1e-6)
+        new, lowered = applied(rotations, hips, result, self.rig.scale)
+        before = self.rig.predict(rotations, hips)["L"]
+        after = self.rig.predict(new, lowered)["L"]
+        leg = self.rig.legs[0]
+        np.testing.assert_allclose(after["ankle"], np.broadcast_to(before["ankle"][0], (len(fixed), 3)), atol=1e-6)
+        dots = np.abs(np.sum(after["foot"] * np.asarray(leg.foot.rig_rest), axis=-1))
+        np.testing.assert_allclose(dots, 1.0, atol=1e-9)
 
     def test_not_straightened(self):
         """A leg isn't made straighter than STRAIGHTEST (or the model's, if straighter): the hips go down instead"""
