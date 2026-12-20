@@ -10,9 +10,11 @@ frame (the 4 values of a quaternion). Keys retyped that way go back to GENERATED
 transform cancelled with a right click). The same check runs before each generation.
 
 The add-on also makes user keys (type Keyframe) itself, on the key poses: FK controls snapped to the IK pose, IK
-controls keyed as they are, an IK/FK switch keyed in FK. They are remembered too (object.interpose["added_keys"]),
-so clear() can remove them with the GENERATED keys, unless the animator changed them since: the controls holding
-them are often on hidden bone collections, out of the animator's reach.
+controls keyed as they are, an IK/FK switch keyed in FK, the other Generated keys of a pose the animator corrected
+on the generated motion (keyed_over(), promote(): the whole pose they saw there is the key pose). They are
+remembered too (object.interpose["added_keys"]), so clear() can remove them with the GENERATED keys, unless the
+animator changed them since: the controls holding them are often on hidden bone collections, out of the animator's
+reach.
 """
 from contextlib import contextmanager
 
@@ -273,6 +275,50 @@ def retype_edited(rig):
                     restored += 1
                 entry["retyped"] = [f for f in entry["retyped"] if abs(f - origin) >= 1e-3]
     return retyped, restored
+
+
+def keyed_over(rig, curves, start, end):
+    """Frames from start to end where one of these F-curves holds a user key on a frame the last generation wrote
+    a GENERATED key on: a Generated key edited, or a key the animator made over it. Sorted frames."""
+    entries = rig.interpose.get(RECORD)
+    if not entries:
+        return []
+    wanted = {(fcurve.data_path, fcurve.array_index): fcurve for fcurve in curves}
+    found = set()
+    for entry in entries:
+        fcurve = wanted.get((entry["path"], entry["index"]))
+        if fcurve is None:
+            continue
+        recorded = np.asarray(entry["frames"], dtype=np.float64)
+        recorded = np.sort(recorded[(recorded >= start - 1e-3) & (recorded <= end + 1e-3)])
+        frames, _values, types = _points(fcurve)
+        user = frames[types != _GENERATED_VALUE]
+        if not len(recorded) or not len(user):
+            continue
+        nearest = np.clip(np.searchsorted(recorded, user - 1e-3), 0, len(recorded) - 1)
+        on_record = np.abs(recorded[nearest] - user) < 1e-3
+        found.update(int(round(frame)) for frame in user[on_record].tolist())
+    return sorted(found)
+
+
+def promote(curves, frames):
+    """The GENERATED keys of these F-curves on these frames become Keyframes. Returns how many."""
+    wanted = np.asarray(sorted(frames), dtype=np.float64)
+    if not len(wanted):
+        return 0
+    count = 0
+    for fcurve in curves:
+        keys, _values, types = _points(fcurve)
+        generated = np.flatnonzero(types == _GENERATED_VALUE)
+        if not len(generated):
+            continue
+        at = keys[generated]
+        nearest = np.clip(np.searchsorted(wanted, at - 1e-3), 0, len(wanted) - 1)
+        points = fcurve.keyframe_points
+        for index in generated[np.abs(wanted[nearest] - at) < 1e-3].tolist():
+            points[index].type = KEYFRAME
+            count += 1
+    return count
 
 
 @persistent

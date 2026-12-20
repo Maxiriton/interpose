@@ -12,16 +12,17 @@ The animation itself is the source of truth: key poses are not stored in a separ
 ### Rules
 
 - **A frame is a key pose** as soon as **any** mapped control has a user key on it.
-- **Partial poses**: key types are per F-curve, so a frame where only some controls are keyed gives a partial constraint (for example hand only), when the backend supports it.
+- **Partial poses**: key types are per F-curve, so a frame where only some controls are keyed gives a partial constraint (for example hand only), when the backend supports it. A pose corrected on the generated motion is taken whole instead (below).
 - **User keys are never overwritten.** Generation only writes between them.
 - **The range** of a generation goes from the first key pose to the last one, or is set on the character (start frame and duration). Key poses outside the range are ignored. Without a key pose on the start frame, the motion starts where the character stands, facing its way; with no key pose at all, the prompt alone drives it.
 - **Regenerating a segment** deletes the `GENERATED` keys in that segment and writes new ones (see "Prompt segments": one prompt segment regenerated alone).
-- **Editing a generated key retypes it** as a user key, so the edit is kept and becomes a constraint for the next generation. A generated key can also be promoted by hand by changing its type.
+- **Editing a generated key retypes it** as a user key, so the edit is kept and becomes a constraint for the next generation, with the whole pose of its frame (below). A generated key can also be promoted by hand by changing its type.
 - **Density**: for now, the backend's output is used as is (a key on every output frame). Curve simplification may come later.
 - **Unmapped channels** (face, props, custom properties) are never touched.
 - **Partial poses constrain only what is keyed**: the request lists the joints of the roles keyed on the frame (a role is keyed when its write control, or an IK control of its limb, has a user key there); the backend declares whether it honours them. Kimodo turns them into its end-effector constraints: a keyed arm pins the hand, a keyed leg the foot, the hips alone the hips; the spine, neck or head keyed pin the whole body. Kimodo always pins the hips on a constrained frame.
 - **Writing is per control**: on a key frame, the controls the user keyed keep their keys and are not snapped; the other controls of that frame are generated.
 - **The keyed limb keeps its FK keys** (local rotations) on a body that is generated there, so the hand or foot lands where those rotations put it on the new body, not where the model put it (20 cm away in the Kimodo test, the torso turned 18°; Kimodo itself hits the end-effector exactly). Decided: the keys are the animator's; to keep the whole pose, key the body too.
+- **A pose corrected on the generated motion is taken whole** (the user's decision, 2026-12-20: the animator corrected the pose they saw, so that whole pose is right). A key frame where a body control (a write control or an IK control) has a user key on a frame where the last generation wrote a `GENERATED` key (an edited Generated key, or a key made over it since) is taken whole when generating: before anything is read, the frame's other `GENERATED` keys on the body controls become Keyframes, recorded as keys the add-on made (Clear Generated Keys removes them while unchanged). The model gets the whole pose and the motion goes exactly through it. As a partial pose, the model moved the rest of the body there and the corrected hand jumped into its key (11 to 16 cm in a frame with Kimodo and ARDY, a hand raised on a walk). A partial key pose is one keyed where nothing was generated: Blender's interpolation there is no pose the animator chose. Finger keys are left as they are (they never make key poses).
 
 ## IK and FK
 
@@ -34,7 +35,7 @@ The animation itself is the source of truth: key poses are not stored in a separ
 - **On the key poses, the IK controls are keyed as they are** (type Keyframe, where they have no user key) next to the snapped FK keys: the IK pose there stays the user's, and repeated generations don't drift. The IK controls of a limb are not written on a frame where one of them has a user key.
 - **Rigify's IK chain is shorter than the FK one**: its IK bones have `ik_stretch` 0.1, and Blender's IK solver shrinks them by 1 to 4% even when the target is within reach (the bend plane is exact). With the hand or foot placed exactly, the elbows and knees come in by up to 1 or 2 cm, and on a key pose the user's IK hand is a few mm from the snapped FK hand. To avoid a jump there, the offset of each Follow control on the key poses (its pose relative to its target) is blended from one key pose to the next: the hands and feet follow the FK motion up to that gap, fading out between key poses. Near full extension the IK knee doesn't straighten (the solver, with `ik_stretch`, stays bent by a few cm): where a generated leg straightens, the IK knee pops forward by up to 3 cm. Not compensated for now.
 - **A switch keyed in IK between key poses is only refused for a limb without IK snap**: with an IK snap the limb plays the generated motion in IK and FK alike.
-- **Editing in IK after a generation**: an edited `Generated` IK key becomes a Keyframe (the live retype), so its frame is a key pose; the next generation snaps the FK controls to it, and writes the IK controls again around it.
+- **Editing in IK after a generation**: an edited `Generated` IK key becomes a Keyframe (the live retype), so its frame is a key pose, taken whole; the next generation snaps the FK controls to it, and writes the IK controls again around it.
 
 ## Where the result goes
 

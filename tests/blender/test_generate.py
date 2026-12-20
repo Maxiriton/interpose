@@ -258,23 +258,36 @@ def main():
     print("FINDING interpolation backend, second generation: " +
           ", ".join(f"{name} {seconds:.2f} s" for name, seconds in task.timings.items()))
     checks.check(task.key_frames == [1, 61, 90, 120], f"frame 90 is a key pose ({task.key_frames})")
+    # The head keyed over the generated motion: the pose seen on frame 90 is taken whole (the user's decision). The
+    # frame's other Generated keys became Keyframes with their values, the add-on's; the other user keys are untouched
+    # (18 quaternion controls, 2 Euler shoulders and the torso location, but the head)
+    checks.check(any("corrected on frame 90 taken whole: 77 Generated keys became Keyframes" in note
+                     for note in task.notes), f"the report says frame 90 is taken whole ({task.notes})")
     after_keys = keys_by_type(rig, generation)
-    checks.check(user_keys(after_keys) == user_keys(keys_before), "user keys untouched by the regeneration")
+    expected_user = user_keys(keys_before)
+    for curve, frames in keys_before.items():
+        if frames.get(90, (0.0, ""))[1] == 'GENERATED':
+            expected_user.setdefault(curve, {})[90] = (frames[90][0], 'KEYFRAME')
+    checks.check(user_keys(after_keys) == expected_user, "user keys untouched by the regeneration, and the corrected "
+                                                         "frame's Generated keys kept as Keyframes")
+    from interpose import generated_keys
+    added = {(entry["path"], entry["index"]) for entry in rig.interpose.get(generated_keys.ADDED, [])
+             if 90.0 in list(entry["frames"])}
+    checks.check(len(added) == 77, f"the keys taken whole are the add-on's ({len(added)} recorded)")
     frames = after_keys[('pose.bones["upper_arm_fk.L"].rotation_quaternion', 0)]
     generated = {f for f, (_v, t) in frames.items() if t == 'GENERATED'}
-    # Frame 90 keys the head alone: the other controls are written there, the head isn't
-    checks.check(generated == expected, "GENERATED keys replaced, the other controls written on frame 90")
+    checks.check(generated == expected - {90}, "GENERATED keys replaced, frame 90 not written")
     checks.check(key_type(rig, generation, 'pose.bones["head"].rotation_quaternion', 0, 90) == 'KEYFRAME',
                  "the head keeps its user key on frame 90")
     checks.check(len(frames) == 120, f"no duplicate keys ({len(frames)} keys on upper_arm_fk.L)")
     checks.check(task.request.key_poses[90].constrained_joints is None, "the interpolation backend gets whole poses")
-    # 117 generated frames on 18 quaternion controls, 2 Euler shoulders and the torso location, minus the
-    # 4 keys retyped on frame 90
-    checks.check(task.result[1] == 117 * (18 * 4 + 2 * 3 + 3) - 4, f"{task.result[1]} old GENERATED keys removed")
+    # 117 generated frames on 18 quaternion controls, 2 Euler shoulders and the torso location, but frame 90 (the
+    # head's 4 keys retyped, the 77 others taken whole)
+    checks.check(task.result[1] == 116 * (18 * 4 + 2 * 3 + 3), f"{task.result[1]} old GENERATED keys removed")
     scene.frame_set(90)
     checks.close(head.rotation_quaternion.w, 0.9, 1e-6, "the new user key keeps its value")
 
-    # A backend taking partial poses gets the joints keyed on frame 90 only (the head); whole key poses elsewhere
+    # A backend taking partial poses: frame 90, corrected on the generated motion, is whole too
     import dataclasses
     from interpose.backends.registry import get
     backend = get("interpolate")
@@ -284,10 +297,25 @@ def main():
         task = generation.GenerationTask()
         checks.check(task.run(bpy.context, rig), "generation with partial poses")
         poses = task.request.key_poses
-        # Every joint of the model's skeleton, its fingers (not moved) included
-        checks.check(poses[90].constrained_joints == ["head"] and len(poses[90].rotations) == 61,
-                     f"frame 90 constrains the head, and lists every joint ({poses[90].constrained_joints})")
-        checks.check(all(poses[f].constrained_joints is None for f in (1, 61, 120)), "the other key poses are whole")
+        checks.check(all(poses[f].constrained_joints is None for f in (1, 61, 90, 120)),
+                     "every key pose is whole, the corrected one included")
+        # Without the Generated keys (and the add-on's), the head alone is keyed on frame 90: a partial key pose,
+        # which stays partial when generated again (the head was keyed on no generated motion)
+        generated_keys.clear(rig)
+        user_head = {curve: frames for curve, frames in user_keys(keys_by_type(rig, generation)).items()
+                     if 90 in frames}
+        checks.check(set(user_head) == {('pose.bones["head"].rotation_quaternion', i) for i in range(4)},
+                     f"Clear Generated Keys leaves the head alone on frame 90 ({sorted(user_head)[:3]})")
+        for attempt in (1, 2):
+            task = generation.GenerationTask()
+            checks.check(task.run(bpy.context, rig), f"generation with partial poses, after clearing ({attempt})")
+            poses = task.request.key_poses
+            # Every joint of the model's skeleton, its fingers (not moved) included
+            checks.check(poses[90].constrained_joints == ["head"] and len(poses[90].rotations) == 61,
+                         f"frame 90 constrains the head, and lists every joint ({poses[90].constrained_joints})")
+            checks.check(all(poses[f].constrained_joints is None for f in (1, 61, 120)),
+                         "the other key poses are whole")
+            checks.check(not any("taken whole" in note for note in task.notes), "nothing taken whole")
     finally:
         backend.capabilities = capabilities
 
@@ -305,8 +333,8 @@ def main():
     checks.check(key_type(rig, generation, torso, 2, 70.4) == 'KEYFRAME', "key moved in time: Keyframe")
     edit_key(rig, generation, torso, 2, 70.4, shift=-0.4)
     checks.check(key_type(rig, generation, torso, 2, 70) == 'GENERATED', "key moved back: Generated again")
-    # An edit the handler didn't see (handler off): retyped when generating; the frame becomes a key pose
-    from interpose import generated_keys
+    # An edit the handler didn't see (handler off): retyped when generating; the frame becomes a key pose, taken
+    # whole
     bpy.app.handlers.depsgraph_update_post.remove(generated_keys.retype_edited_handler)
     edited_value = key_at(rig, generation, torso, 2, 70).co.y + 0.05
     edit_key(rig, generation, torso, 2, 70, value=edited_value)
@@ -317,6 +345,8 @@ def main():
     # The 3 channels of the location on that frame: x, y and z
     checks.check(any("3 edited Generated keys" in note for note in task.notes) and 70 in task.key_frames,
                  f"retyped before generating, frame 70 is a key pose ({task.notes}, {task.key_frames})")
+    checks.check(any("corrected on frame 70 taken whole: 78 Generated keys" in note for note in task.notes),
+                 "frame 70 taken whole")
     key = key_at(rig, generation, torso, 2, 70)
     checks.check(key.type == 'KEYFRAME' and abs(key.co.y - edited_value) < 1e-6, "the edited value is kept")
     # The generation's own keys don't trigger the handler: only the user keys are Keyframes
@@ -419,12 +449,15 @@ def main():
                for f, v in frames.items() if user_keys(after_keys).get(c, {}).get(f) != v]
     checks.check(not changed, f"user keys untouched ({changed[:4]})")
     # Keying the head over its Generated keys kept them Generated (Blender keeps a replaced key's type): the
-    # generation retyped them as Keyframes, the only new user keys
+    # generation retyped them as Keyframes, and took the pose corrected there whole: the only new user keys are on
+    # frame 75, on every control written (21 channels: 18 quaternions, 2 Euler shoulders and the torso location)
     added = {(c[0], f) for c, frames in user_keys(after_keys).items() for f in frames
              if f not in user_keys(keys_before).get(c, {})}
-    checks.check(added == {(head, 75)}, f"the head's key pose retyped as Keyframes, nothing else ({added})")
+    checks.check((head, 75) in added and {f for _c, f in added} == {75} and len(added) == 21,
+                 f"the head's key pose retyped as Keyframes, frame 75 taken whole, nothing else ({len(added)}: "
+                 f"{sorted(added)[:3]})")
     curve = ('pose.bones["upper_arm_fk.L"].rotation_quaternion', 0)
-    user = {f for f, (_v, t) in keys_before[curve].items() if t != 'GENERATED'}
+    user = {f for f, (_v, t) in keys_before[curve].items() if t != 'GENERATED'} | {75}
     generated = {f for f, (_v, t) in after_keys[curve].items() if t == 'GENERATED' and 62 <= f <= 90}
     checks.check(generated == set(range(62, 91)) - user, "GENERATED keys on segment 2")
     checks.check(task.result[0] > 0 and task.result[1] > 0,
@@ -464,7 +497,8 @@ def main():
     chunk, notes = generation.segment_chunk(state, plain, 1, 30.0)
     checks.check((chunk.context_before, chunk.context_after, chunk.request_start) == (None, None, 61)
                  and "without transition" in notes[0], "without motion_context: from the frame before, no transition")
-    for curve in generation.bone_fcurves(rig, ["head"]):
+    # Frame 75 is no key pose any more: its keys go, the head's and the ones taken whole
+    for curve in generation.bone_fcurves(rig):
         for p in list(curve.keyframe_points):
             if round(p.co.x) == 75 and p.type != 'GENERATED':
                 curve.keyframe_points.remove(p)
