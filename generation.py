@@ -979,6 +979,7 @@ class GenerationTask:
         if segment is None:
             self.chunks = generation_chunks(state, self.backend, self.start_frame, self.end_frame)
         self.chunk_index = 0
+        self._take_corrected_poses_whole(rig)
         snaps, in_ik = limbs_in_ik(rig, self.rig_profile, self.start_frame, self.end_frame, self.key_frames)
         self.partial = self.backend.capabilities.partial_poses
         if self.partial:
@@ -1015,6 +1016,25 @@ class GenerationTask:
             self._check_job()
         else:
             self._send_request(context, rig, model)
+
+    def _take_corrected_poses_whole(self, rig):
+        """A pose the animator corrected on the generated motion is taken whole (the user's decision): on a key frame
+        where they keyed over Generated keys of the body controls, the frame's other Generated keys on them become
+        Keyframes (the add-on's: Clear Generated Keys removes them). The model gets the whole pose they saw there,
+        and the motion goes exactly through it."""
+        curves = bone_fcurves(rig, self.rig_profile.body_controls())
+        frames = [frame for frame in generated_keys.keyed_over(rig, curves, self.start_frame, self.end_frame)
+                  if frame in self.key_frames]
+        if not frames:
+            return
+        before = generated_keys.snapshot(rig)
+        promoted = generated_keys.promote(curves, frames)
+        if promoted:
+            generated_keys.record_added(rig, before)
+            self.modified = True
+            plural = "s" if len(frames) > 1 else ""
+            self.notes.append(f"The pose{plural} corrected on frame{plural} {', '.join(map(str, frames))} taken "
+                              f"whole: {promoted} Generated keys became Keyframes")
 
     def _check_rig(self, context, rig):
         """The rig check (rig_check.py), once per profile: an error stops the generation before anything changes,

@@ -208,6 +208,16 @@ def main():
     task = generation.GenerationTask()
     checks.check(task.run(bpy.context, rig), "generated again after editing IK keys")
     checks.check(task.key_frames == [1, 30, 61, 90, 120], f"the edited frame is a key pose ({task.key_frames})")
+    # The IK hand corrected on the generated motion: the pose seen on frame 30 is taken whole, the other limbs' IK
+    # controls and the spine included (frame 90, keyed before generating, stays partial)
+    checks.check(any("corrected on frame 30 taken whole" in note for note in task.notes),
+                 f"the report says frame 30 is taken whole ({task.notes})")
+    checks.check(all(key_type(rig, generation, path, 0, 30) == 'KEYFRAME'
+                     for path in ('pose.bones["foot_ik.R"].location', 'pose.bones["hand_ik.R"].location',
+                                  'pose.bones["torso"].location', 'pose.bones["chest"].rotation_quaternion')),
+                 "frame 30's other controls keep their pose as Keyframes")
+    checks.check(key_type(rig, generation, 'pose.bones["chest"].rotation_quaternion', 0, 90) == 'GENERATED',
+                 "frame 90, keyed before generating, stays partial")
     angle, dist = in_fk(rig, switches, lambda: worst_change(rig, edited_pose))
     print(f"FINDING edited IK keys, FK snapped on frames 30 and 61: worst direction {angle:.4f} deg, worst head "
           f"{dist:.2f} cm")

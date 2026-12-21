@@ -13,7 +13,9 @@ fps24:   the scene at 24 fps, key poses moved to the same times (frames 1, 49, 9
 ik:      on rig_keyposes_ik.blend (the same key poses made with the IK controls only, every limb in IK): the
          FK controls are snapped to the IK pose automatically; the result must be close to the base one.
 partial: after the base generation, the left arm raised and keyed alone on frame 90 (over the generated keys,
-         as an animator would): a partial key pose, Kimodo's left hand end-effector.
+         as an animator would): the pose corrected there is taken whole, and the hand goes into it without a jump.
+         Then, the Generated keys cleared, the arm keyed alone there is a partial key pose, Kimodo's left hand
+         end-effector.
 range:   custom ranges: the prompt alone (no key pose, the character turned 90 degrees), starting from one key
          pose, ending on one key pose.
 segments: on rig_keyposes_ik.blend, three prompt segments of 5 s (15 s in all, past Kimodo's 10 s), the key poses in
@@ -420,6 +422,34 @@ def run_partial(checks, kimodo_python):
     hand_target = (rig.matrix_world @ rig.pose.bones["ORG-hand.L"].head).copy()
     hand_direction = bone_direction(rig, "ORG-hand.L")
 
+    # Keyed over the generated motion: the pose seen on frame 90 is taken whole (the user's decision), and the motion
+    # goes through it
+    task = generate(checks, "the left arm corrected on frame 90, over the generated motion")
+    checks.check(task.request.key_poses[90].constrained_joints is None
+                 and any("corrected on frame 90 taken whole" in note for note in task.notes),
+                 f"frame 90, corrected on the generated motion, is taken whole ({task.notes})")
+    checks.check(90 not in generated_frames(rig, "upper_arm_fk.R") and 90 not in generated_frames(rig, "upper_arm_fk.L"),
+                 "frame 90 kept whole: neither arm written there")
+    check_follows_model(checks, rig, [f for f in range(1, 121) if f != 90], "corrected pose")
+    scene.frame_set(90)
+    rig_hand = rig.matrix_world @ rig.pose.bones["ORG-hand.L"].head
+    checks.below((rig_hand - hand_target).length * 100, 0.01, "the hand where it was keyed on frame 90 (cm)")
+    # A jump into the key pose shows as a spike of the hand's acceleration there
+    points = {}
+    for frame in range(84, 97):
+        scene.frame_set(frame)
+        points[frame] = (rig.matrix_world @ rig.pose.bones["ORG-hand.L"].head).copy()
+    accel = {f: (points[f + 1] - 2 * points[f] + points[f - 1]).length * 100 for f in range(85, 96)}
+    print("FINDING corrected pose taken whole: the left hand's acceleration on frames 85-95 (cm per frame²): "
+          + " ".join(f"{accel[f]:.2f}" for f in sorted(accel)))
+    around = max(accel[f] for f in (85, 86, 87, 93, 94, 95))
+    checks.below(max(accel[89], accel[90], accel[91]), max(3.0 * around, 2.0),
+                 "the hand goes into the corrected pose without a jump (cm per frame²)")
+    checks.check(arm_key_values(rig) == arm_keys, "the arm's keys on frame 90 are untouched")
+
+    # Without the Generated keys, the arm keyed alone on frame 90 is a partial key pose (Kimodo's end-effector)
+    from interpose import generated_keys
+    generated_keys.clear(rig)
     task = generate(checks, "partial pose: the left arm alone on frame 90")
     pose = task.request.key_poses[90]
     checks.check(pose.constrained_joints == ["LeftArm", "LeftForeArm", "LeftHand"],
