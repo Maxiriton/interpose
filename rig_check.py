@@ -141,6 +141,10 @@ class _SavedPose:
         self.limbs = [limb for limb in limbs if limb.switch_bone and limb.switch_property]
 
     def __enter__(self):
+        # What is still to evaluate, first: a key just inserted by a script on a new channel has the next update
+        # evaluate the animation again, which would put the animated controls back on their keys while the check
+        # moves them from rest
+        self.view_layer.update()
         self.basis = {pb.name: pb.matrix_basis.copy() for pb in self.rig.pose.bones}
         self.switches = {}
         for limb in self.limbs:

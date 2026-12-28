@@ -140,6 +140,18 @@ def main():
     halfway = rig.pose.bones["mixamorig1:LeftArm"].rotation_quaternion.angle
     checks.check(0.1 < halfway < math.radians(70.0), "the arm is between its key poses halfway")
 
+    # A key inserted by a script, then the check straight away (no depsgraph update between them, as Generate
+    # called from a script). A key on a channel not animated yet (a new F-curve) has the next update evaluate the
+    # animation again: it must not put the hips (raised 30 cm on frame 31) back on their keys while the check
+    # measures them from rest
+    scene.frame_set(31)
+    forearm = rig.pose.bones["mixamorig1:LeftForeArm"]
+    forearm.rotation_quaternion = Euler((math.radians(40.0), 0.0, 0.0), 'XYZ').to_quaternion()
+    forearm.keyframe_insert("rotation_quaternion", frame=31)
+    problems = rig_check.check(rig, profile.to_core(), view_layer)
+    checks.check(problems == [], f"no problem after a key inserted by script: {[p.message for p in problems]}")
+    checks.check(abs(rig.pose.bones["mixamorig1:Hips"].location.z - 0.3) < 1e-4, "the hips' pose is put back")
+
     # A skeleton missing an arm: Detect Bones finds the rest and says what is missing
     incomplete = build("ue5", name="no_right_arm", skip=("_r",))
     view_layer.objects.active = incomplete
